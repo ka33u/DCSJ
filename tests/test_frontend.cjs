@@ -154,7 +154,7 @@ test('shared session locks author, guards API writes and preserves drafts on exp
   await w.fetch('https://other.invalid/api/test',{method:'POST'});assert.equal(calls.at(-1).options.headers,undefined);
 });
 
-async function app(t, route, extraFields = []) {
+async function app(t, route, extraFields = [], configure = () => {}) {
   const errors = [], calls = [];
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', error => errors.push(error.message));
@@ -185,6 +185,7 @@ async function app(t, route, extraFields = []) {
     assert.notEqual(data, undefined, `Unexpected API request: ${path}`);
     return { ok: true, status: 200, json: async()=>data, text: async () => JSON.stringify(data) };
   };
+  configure(w);
   w.eval(readFileSync(resolve(root,'frontend/auth.js'),'utf8'));
   w.eval(readFileSync(resolve(root,'frontend/design-versions.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/series-picker.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/design-series.js'),'utf8'));
   w.eval(script);
@@ -2014,4 +2015,93 @@ test('legacy fixed wire uses saved inputs and missing wire statistics do not bec
  const missing={...snapshot('metric-check'),inputs:{...parameters},wire_selection:{mode:'target_fill',used:{JJ:1,Djj:.7,MM:0,Dmm:0},target_fill:null,actual_fill:null}};
  const second=await mainMetricSnapshot(t,missing),box=second.doc.querySelector('.wire-result');
  assert.equal(box.querySelector('[data-wire-stat=ZZ]').textContent,'—');assert.equal(box.querySelector('[data-wire-stat=actual_fill]').textContent,'—');assert.match(box.textContent,/目标槽满率 — · 差值 — 个百分点/);assert.doesNotMatch(box.textContent,/NaN|undefined|槽满率 0/);
+});
+
+// Frozen original input-control order (not the numeric arrays in printed reports).
+const originalInputOrder = {
+  AA: 'f Ufai czn kfe hw Si Wi L01 L02 L02u dk nk dk2 d kt ky Ccu Cfe Cal Jiefa Jueyuan CORR'.split(' '),
+  BB: 'kW p Q1 Q2 D1 Df Dn Xn Di1 Di2 g Y1 sk pfw ps Srr Jc srl hrr hrl le lel'.split(' '),
+  CC: 'b01 hs0 zs1 bs1 bs2 hs12 zc bc02 hr0 zs2 br1 br2 br3 br4 hr12 hr3 hr4 L a ZZ JJ Djj MM Dmm'.split(' '),
+};
+const inputField = (key, overrides = {}) => ({key, label:key, type:'number', role:'input', group:'basic', ...overrides});
+const switchInput = (ui, mode) => ui.doc.querySelector(`[data-input-mode=${mode}]`).click();
+const editParameter = (ui, key, value) => {
+  const input = ui.doc.querySelector(`#parameter-fields [data-key="${key}"]`);
+  assert.ok(input, `Parameter ${key} available`);
+  input.value = String(value); input.dispatchEvent(new ui.w.Event('input', {bubbles:true}));
+  return input;
+};
+
+test('legacy input follows original AA BB CC order, includes every field once and searches across collapsed groups', async t => {
+  const keys = [...Object.values(originalInputOrder).flat(), 'Paihao', 'ATA', '_wire_target', 'N1', 'Bts'];
+  const fields = keys.filter(key=>key!=='kW').reverse().map(key=>inputField(key, key==='Bts'?{role:'output',group:'results'}:key==='N1'?{group:'elements'}:{}));
+  const ui = await app(t, path=>path==='/example'?{name:'原顺序',parameters:{...parameters,br1:6.5,custom_field:2}}:undefined, fields);
+  ui.doc.querySelector('#load-example').click(); await settle(); switchInput(ui, 'legacy');
+  assert.equal(ui.doc.querySelector('#parameter-tabs').classList.contains('hidden'), true);
+  for (const [group, order] of Object.entries(originalInputOrder)) {
+    assert.deepEqual([...ui.doc.querySelectorAll(`[data-legacy-group=${group}] [data-key]`)].map(n=>n.dataset.key), order);
+  }
+  const actual = [...ui.doc.querySelectorAll('#parameter-fields [data-key]')].map(n=>n.dataset.key);
+  assert.equal(new Set(actual).size, actual.length);
+  assert.deepEqual(actual.slice().sort(), ['SizeX', ...keys, 'custom_field'].sort());
+  assert.equal(ui.doc.querySelector('[data-key=Bts]').readOnly, true);
+  const custom = ui.doc.querySelector('[data-key=custom_field]').closest('details'); assert.equal(custom.open, false);
+  editParameter(ui, 'br1', 7.2);
+  const search = ui.doc.querySelector('#parameter-search');
+  search.value='custom_field'; search.dispatchEvent(new ui.w.Event('input'));
+  assert.equal(ui.doc.querySelector('[data-key=custom_field]').closest('details').open, true);
+  search.value='bb'; search.dispatchEvent(new ui.w.Event('input'));
+  assert.deepEqual([...ui.doc.querySelectorAll('#parameter-fields [data-key]')].map(n=>n.dataset.key), originalInputOrder.BB);
+  search.value='no_such_parameter'; search.dispatchEvent(new ui.w.Event('input'));
+  assert.match(ui.doc.querySelector('#parameter-fields').textContent,/没有匹配/);
+  search.value=''; search.dispatchEvent(new ui.w.Event('input'));
+  assert.equal(ui.doc.querySelector('[data-key=br1]').value, '7.2');
+});
+
+test('input modes share draft, validation, calculate and save values without invalidating an unchanged result', async t => {
+  let calculated, saved;
+  const initial = {...parameters, kW:'12.5000', f:'50', Q1:36, MM:0, Djj:1.1, Jiefa:'Y', _curve:1};
+  const ui = await app(t, (path, request)=>{
+    if (path==='/example') return {name:'两种输入', parameters:initial};
+    if (path==='/calculate') {calculated=request.body.parameters; return {...snapshot('input-mode'),inputs:calculated};}
+    if (path==='/projects') {saved=request.body; return {...saved,id:'mode-save',revision:1,owner:'张工'};}
+  }, [inputField('f'), inputField('Q1',{type:'integer',min:1}), inputField('MM'), inputField('Djj'),
+      inputField('Jiefa',{type:'select',options:[{value:'Y',label:'星形 Y'},{value:'△',label:'三角形 △'}]}),
+      inputField('_curve',{type:'select',options:[{value:0,label:'关闭'},{value:1,label:'开启'}]})]);
+  ui.doc.querySelector('#load-example').click(); await settle();
+  const raw = ()=>JSON.parse(ui.doc.querySelector('#raw-parameters').textContent);
+  switchInput(ui,'legacy'); switchInput(ui,'grouped'); assert.deepEqual(raw(), initial);
+  editParameter(ui,'Q1',3.5); switchInput(ui,'legacy');
+  assert.equal(ui.doc.querySelector('[data-key=Q1]').getAttribute('aria-invalid'),'true');
+  const submit=()=>ui.doc.querySelector('#parameter-form').dispatchEvent(new ui.w.Event('submit',{cancelable:true}));
+  submit(); await settle(); assert.equal(calculated,undefined); assert.match(ui.doc.querySelector('#validation-errors').textContent,/整数/);
+  editParameter(ui,'Q1',48); editParameter(ui,'Djj',1.23); editParameter(ui,'Jiefa','△'); editParameter(ui,'_curve',0);
+  switchInput(ui,'grouped'); assert.equal(ui.doc.querySelector('[data-key=Djj]').value,'1.23'); submit(); await settle();
+  assert.deepEqual(calculated,{...initial,Q1:48,Djj:1.23,Jiefa:'△',_curve:0});
+  switchInput(ui,'legacy'); assert.equal(ui.doc.querySelector('#stale-result'),null);
+  ui.doc.querySelector('#save-design').click(); ui.doc.querySelector('#save-form').dispatchEvent(new ui.w.Event('submit',{cancelable:true}));
+  await settle(); assert.deepEqual(saved.parameters,calculated); assert.equal(saved.author,'张工');
+  ui.doc.querySelector('#load-example').click(); await settle();
+  assert.equal(ui.doc.querySelector('[data-input-mode=legacy]').getAttribute('aria-pressed'),'true');
+  assert.deepEqual(raw(),initial);
+  assert.equal(ui.doc.querySelector('[data-key=Q1]').getAttribute('aria-invalid'),null);
+});
+
+test('legacy mode remembers preference and respects automatic wire selection',async t=>{
+  const ui=await app(t,path=>path==='/example'?{name:'自动选线',parameters:{...parameters,JJ:2,Djj:.8,MM:0,Dmm:0,_wire_target:.75}}:undefined,
+    ['JJ','Djj','MM','Dmm','_wire_target'].map(key=>inputField(key)),w=>w.localStorage.setItem('dcsj.parameterInputMode','legacy'));
+  assert.equal(ui.doc.querySelector('[data-input-mode=legacy]').getAttribute('aria-pressed'),'true');
+  ui.doc.querySelector('#load-example').click();await settle();
+  for(const key of ['JJ','Djj','MM','Dmm']) assert.equal(ui.doc.querySelector(`[data-key=${key}]`).readOnly,true);
+  editParameter(ui,'_wire_target',0);
+  for(const key of ['JJ','Djj','MM','Dmm']) assert.equal(ui.doc.querySelector(`[data-key=${key}]`).readOnly,false);
+  switchInput(ui,'grouped');assert.equal(ui.w.localStorage.getItem('dcsj.parameterInputMode'),'grouped');
+});
+
+test('input mode remains usable when browser storage is unavailable',async t=>{
+  const ui=await app(t,path=>path==='/example'?{name:'无存储',parameters}:undefined,[],w=>{
+    Object.defineProperty(w,'localStorage',{get(){throw new Error('storage disabled');}});
+  });
+  ui.doc.querySelector('#load-example').click();await settle();switchInput(ui,'legacy');
+  editParameter(ui,'kW',15);switchInput(ui,'grouped');assert.equal(ui.doc.querySelector('[data-key=kW]').value,'15');
 });

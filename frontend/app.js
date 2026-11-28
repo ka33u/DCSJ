@@ -4,6 +4,22 @@
 (() => {
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+  const inputModeKey = "dcsj.parameterInputMode";
+  function savedInputMode() {
+    try { return localStorage.getItem(inputModeKey) === "legacy" ? "legacy" : "grouped"; }
+    catch { return "grouped"; }
+  }
+  // Original input controls, ordered left-to-right then top-to-bottom.
+  // AA's third input is czn (winding layers); Paihao has a separate material selector.
+  // The printed AA numeric array uses a different layout.
+  const legacyInputGroups = [
+    { id: "identity", label: "型号与材料", keys: "SizeX Paihao" },
+    { id: "AA", label: "电源、材料与系数", keys: "f Ufai czn kfe hw Si Wi L01 L02 L02u dk nk dk2 d kt ky Ccu Cfe Cal Jiefa Jueyuan CORR" },
+    { id: "BB", label: "额定参数、铁心与损耗", keys: "kW p Q1 Q2 D1 Df Dn Xn Di1 Di2 g Y1 sk pfw ps Srr Jc srl hrr hrl le lel" },
+    { id: "CC", label: "槽形、铁心长度与绕组", keys: "b01 hs0 zs1 bs1 bs2 hs12 zc bc02 hr0 zs2 br1 br2 br3 br4 hr12 hr3 hr4 L a ZZ JJ Djj MM Dmm" },
+    { id: "standards", label: "标准值", keys: "ATA PF IST TST TM" },
+    { id: "options", label: "计算选项", keys: "_wire_target _curve _load_curve pfw_unit ps_unit pfw_ref_rpm pfw_speed_exponent" },
+  ];
   const state = {
     schema: { groups: [], fields: [] },
     status: null,
@@ -16,6 +32,7 @@
     source: null,
     baseModelId: null,
     group: "",
+    inputMode: savedInputMode(),
     result: null,
     revision: 0,
     resultRevision: -1,
@@ -227,6 +244,14 @@
     const groups = effectiveGroups(fields);
     if (!groups.some(group => group.id === state.group)) state.group = groups[0]?.id || "";
     const tabs = $("#parameter-tabs");
+    const legacy = state.inputMode === "legacy";
+    tabs.classList.toggle("hidden", legacy);
+    $$("[data-input-mode]").forEach(node => {
+      const active = node.dataset.inputMode === state.inputMode;
+      node.classList.toggle("active", active);
+      node.setAttribute("aria-pressed", String(active));
+    });
+    $("#input-mode-description").textContent = legacy ? "原输入顺序 · Tab 逐项输入" : "按参数用途分组";
     tabs.replaceChildren();
     groups.forEach(group => {
       const count = fields.filter(field => (field.group || "_general") === group.id).length;
@@ -246,6 +271,8 @@
   function renderFields() {
     const container = $("#parameter-fields");
     container.replaceChildren();
+    const legacy = state.inputMode === "legacy";
+    container.classList.toggle("legacy-fields", legacy);
     if (!populated()) {
       const empty = el("div", "empty-state");
       empty.append(el("span", "empty-symbol", "▦"), el("h3", "", "载入设计参数"), el("p", "", "选择一个原始型号，或载入可运行的示例。"));
@@ -253,8 +280,14 @@
       return;
     }
     const search = $("#parameter-search").value.trim().toLocaleLowerCase();
+    const matches = field => [field.key, field.label, field.description].some(value => String(value || "").toLocaleLowerCase().includes(search));
+    if (legacy) {
+      renderLegacyFields(container, search, matches);
+      updateWireMode();
+      return;
+    }
     const fields = allFields().filter(field => search
-      ? [field.key, field.label, field.description].some(value => String(value || "").toLocaleLowerCase().includes(search))
+      ? matches(field)
       : (field.group || "_general") === state.group);
     if (!fields.length) {
       container.append(el("p", "group-description", "没有匹配的参数。请尝试其他名称或符号。"));
@@ -262,78 +295,112 @@
     }
     if (fields.some(field => field.role === "unknown")) container.append(el("p", "group-description warning", "部分原始字段的含义尚未确认；修改前请核对原设计资料。"));
     if (fields.some(field => field.role === "output")) container.append(el("p", "group-description", "标记为「历史输出」的字段来自原始数据，仅供核对，不是本次计算结果。"));
-    fields.forEach((field, index) => {
-      const card = el("div", "field");
-      const label = el("label", "field-label");
-      const id = `parameter-${index}`;
-      label.htmlFor = id;
-      label.append(el("span", "", field.label || field.key), el("span", "field-symbol", field.key));
-      const wrap = el("div", "input-wrap");
-      const value = state.parameters[field.key];
-      const input = el(field.type === "select" && field.role !== "output" ? "select" : "input");
-      input.id = id;
-      input.dataset.key = field.key;
-      if (input.tagName === "SELECT") {
-        const options = Array.isArray(field.options) ? field.options : [];
-        const blank = el("option", "", "未设置");
-        blank.value = "";
-        input.append(blank);
-        options.forEach(option => {
-          const node = el("option", "", option.label ?? option.value);
-          node.value = String(option.value);
-          input.append(node);
-        });
-        if (value !== null && value !== undefined && !options.some(option => String(option.value) === String(value))) {
-          const original = el("option", "", `${value}（原始值）`);
-          original.value = String(value);
-          input.append(original);
-        }
-      } else {
-        input.type = field.type === "number" || field.type === "integer" ? "number" : "text";
-        if (input.type === "number") {
-          input.step = field.type === "integer" ? "1" : "any";
-          if (field.min !== undefined && field.min !== null) input.min = field.type === "integer" ? Math.ceil(Number(field.min)) : field.min;
-          if (field.max !== undefined && field.max !== null) input.max = field.type === "integer" ? Math.floor(Number(field.max)) : field.max;
-        }
-        input.readOnly = field.role === "output";
-        if (field.role === "output") input.setAttribute("aria-label", `${field.label || field.key}，历史输出，只读`);
-      }
-      input.value = value ?? "";
-      if (state.invalidInputs.has(field.key)) {
-        wrap.classList.add("invalid");
-        input.setAttribute("aria-invalid", "true");
-      }
-      input.placeholder = field.default !== undefined ? `默认参考 ${field.default}` : "未设置";
-      const hintId = `hint-${index}`;
-      input.setAttribute("aria-describedby", hintId);
-      const hintParts = [];
-      if (field.role === "output") hintParts.push("历史输出 · 只读");
-      if (field.description) hintParts.push(field.description);
-      if (field.min !== undefined && field.min !== null) hintParts.push(`≥ ${field.min}`);
-      if (field.max !== undefined && field.max !== null) hintParts.push(`≤ ${field.max}`);
-      const hint = el("p", `field-hint${field.role === "unknown" ? " field-warning" : ""}`, hintParts.join(" · "));
-      hint.id = hintId;
-      input.addEventListener("input", () => {
-        const newValue = input.value;
-        if (input.type === "number") {
-          state.parameters[field.key] = newValue === "" ? null : Number(newValue);
-        } else if (input.tagName === "SELECT") {
-          const option = (field.options || []).find(item => String(item.value) === newValue);
-          state.parameters[field.key] = newValue === "" ? null : option ? option.value : newValue;
-        } else state.parameters[field.key] = newValue;
-        const valid = input.checkValidity();
-        if (valid) state.invalidInputs.delete(field.key);
-        else state.invalidInputs.add(field.key);
-        wrap.classList.toggle("invalid", !valid);
-        input.setAttribute("aria-invalid", String(!valid));
-        designChanged();
-      });
-      wrap.append(input);
-      if (field.unit) wrap.append(el("span", "unit", field.unit));
-      card.append(label, wrap, hint);
-      container.append(card);
-    });
+    fields.forEach((field, index) => container.append(parameterField(field, index)));
     updateWireMode();
+  }
+  function renderLegacyFields(container, search, matches) {
+    const fields = allFields(), remaining = new Map(fields.map(field => [field.key, field]));
+    const groups = legacyInputGroups.map(group => ({ ...group, fields: group.keys.split(" ").flatMap(key => {
+      const field = remaining.get(key);
+      remaining.delete(key);
+      return field ? [field] : [];
+    }) }));
+    // Preserve schema extensions, custom geometry and historical fields too.
+    effectiveGroups([...remaining.values()]).forEach(group => groups.push({
+      ...group, collapsed: true, fields: [...remaining.values()].filter(field => (field.group || "_general") === group.id),
+    }));
+    let index = 0;
+    groups.forEach(group => {
+      const visible = search && ![group.id, group.label].some(value => value.toLocaleLowerCase().includes(search))
+        ? group.fields.filter(matches) : group.fields;
+      if (!visible.length) return;
+      const section = el(group.collapsed ? "details" : "section", "legacy-input-group");
+      section.dataset.legacyGroup = group.id;
+      const heading = el(group.collapsed ? "summary" : "h3", "legacy-input-heading");
+      if (["AA", "BB", "CC"].includes(group.id)) heading.append(el("strong", "", group.id));
+      heading.append(el("span", "", group.label));
+      section.append(heading);
+      if (group.collapsed) section.open = Boolean(search);
+      if (visible.some(field => field.role === "output")) section.append(el("p", "group-description", "历史输出 · 只读，不是本次计算结果。"));
+      if (visible.some(field => field.role === "unknown")) section.append(el("p", "group-description warning", "未识别的原始字段，修改前请核对原设计资料。"));
+      const grid = el("div", "legacy-input-grid");
+      visible.forEach(field => grid.append(parameterField(field, index++)));
+      section.append(grid);
+      container.append(section);
+    });
+    if (!index) container.append(el("p", "group-description", "没有匹配的参数。请尝试其他名称或符号。"));
+  }
+  function parameterField(field, index) {
+    const card = el("div", "field");
+    const label = el("label", "field-label");
+    const id = `parameter-${index}`;
+    label.htmlFor = id;
+    label.append(el("span", "", field.label || field.key), el("span", "field-symbol", field.key));
+    const wrap = el("div", "input-wrap");
+    const value = state.parameters[field.key];
+    const input = el(field.type === "select" && field.role !== "output" ? "select" : "input");
+    input.id = id;
+    input.dataset.key = field.key;
+    if (input.tagName === "SELECT") {
+      const options = Array.isArray(field.options) ? field.options : [];
+      const blank = el("option", "", "未设置");
+      blank.value = "";
+      input.append(blank);
+      options.forEach(option => {
+        const node = el("option", "", option.label ?? option.value);
+        node.value = String(option.value);
+        input.append(node);
+      });
+      if (value !== null && value !== undefined && !options.some(option => String(option.value) === String(value))) {
+        const original = el("option", "", `${value}（原始值）`);
+        original.value = String(value);
+        input.append(original);
+      }
+    } else {
+      input.type = field.type === "number" || field.type === "integer" ? "number" : "text";
+      if (input.type === "number") {
+        input.step = field.type === "integer" ? "1" : "any";
+        if (field.min !== undefined && field.min !== null) input.min = field.type === "integer" ? Math.ceil(Number(field.min)) : field.min;
+        if (field.max !== undefined && field.max !== null) input.max = field.type === "integer" ? Math.floor(Number(field.max)) : field.max;
+      }
+      input.readOnly = field.role === "output";
+      if (field.role === "output") input.setAttribute("aria-label", `${field.label || field.key}，历史输出，只读`);
+    }
+    input.value = value ?? "";
+    if (state.invalidInputs.has(field.key)) {
+      wrap.classList.add("invalid");
+      input.setAttribute("aria-invalid", "true");
+    }
+    input.placeholder = field.default !== undefined ? `默认参考 ${field.default}` : "未设置";
+    const hintId = `hint-${index}`;
+    input.setAttribute("aria-describedby", hintId);
+    const hintParts = [];
+    if (field.role === "output") hintParts.push("历史输出 · 只读");
+    if (field.description) hintParts.push(field.description);
+    if (field.min !== undefined && field.min !== null) hintParts.push(`≥ ${field.min}`);
+    if (field.max !== undefined && field.max !== null) hintParts.push(`≤ ${field.max}`);
+    const hint = el("p", `field-hint${field.role === "unknown" ? " field-warning" : ""}`, hintParts.join(" · "));
+    hint.id = hintId;
+    card.title = [field.key, field.label, field.unit, ...hintParts].filter(Boolean).join(" · ");
+    input.addEventListener("input", () => {
+      const newValue = input.value;
+      if (input.type === "number") {
+        state.parameters[field.key] = newValue === "" ? null : Number(newValue);
+      } else if (input.tagName === "SELECT") {
+        const option = (field.options || []).find(item => String(item.value) === newValue);
+        state.parameters[field.key] = newValue === "" ? null : option ? option.value : newValue;
+      } else state.parameters[field.key] = newValue;
+      const valid = input.checkValidity();
+      if (valid) state.invalidInputs.delete(field.key);
+      else state.invalidInputs.add(field.key);
+      wrap.classList.toggle("invalid", !valid);
+      input.setAttribute("aria-invalid", String(!valid));
+      designChanged();
+    });
+    wrap.append(input);
+    if (field.unit) wrap.append(el("span", "unit", field.unit));
+    card.append(label, wrap, hint);
+    return card;
   }
   function updateWireMode() {
     const automatic = Number(state.parameters._wire_target) > 0;
@@ -2438,6 +2505,11 @@
   $(".brand").addEventListener("click", event => { event.preventDefault(); navigate("workbench"); });
   window.addEventListener("hashchange", () => navigate(location.hash.slice(1), false));
   $("#parameter-search").addEventListener("input", renderFields);
+  $$("[data-input-mode]").forEach(node => node.addEventListener("click", () => {
+    state.inputMode = node.dataset.inputMode;
+    try { localStorage.setItem(inputModeKey, state.inputMode); } catch { /* Storage may be unavailable. */ }
+    renderEditor();
+  }));
   $("#parameter-form").addEventListener("submit", calculate);
   $("#load-example").addEventListener("click", () => {
     if (state.busy) return showToast("计算正在进行，请在完成后载入示例。", "warning");
