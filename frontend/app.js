@@ -13,10 +13,10 @@
   // AA's third input is czn (winding layers); Paihao has a separate material selector.
   // The printed AA numeric array uses a different layout.
   const legacyInputGroups = [
-    { id: "identity", label: "型号与材料", keys: "SizeX Paihao" },
     { id: "AA", label: "电源、材料与系数", keys: "f Ufai czn kfe hw Si Wi L01 L02 L02u dk nk dk2 d kt ky Ccu Cfe Cal Jiefa Jueyuan CORR" },
     { id: "BB", label: "额定参数、铁心与损耗", keys: "kW p Q1 Q2 D1 Df Dn Xn Di1 Di2 g Y1 sk pfw ps Srr Jc srl hrr hrl le lel" },
     { id: "CC", label: "槽形、铁心长度与绕组", keys: "b01 hs0 zs1 bs1 bs2 hs12 zc bc02 hr0 zs2 br1 br2 br3 br4 hr12 hr3 hr4 L a ZZ JJ Djj MM Dmm" },
+    { id: "identity", label: "基本", keys: "SizeX Paihao" },
     { id: "standards", label: "标准值", keys: "ATA PF IST TST TM" },
     { id: "options", label: "计算选项", keys: "_wire_target _curve _load_curve pfw_unit ps_unit pfw_ref_rpm pfw_speed_exponent" },
   ];
@@ -32,6 +32,7 @@
     source: null,
     baseModelId: null,
     group: "",
+    legacyGroup: "AA",
     inputMode: savedInputMode(),
     result: null,
     revision: 0,
@@ -241,27 +242,29 @@
   }
   function renderEditor() {
     const fields = allFields();
-    const groups = effectiveGroups(fields);
-    if (!groups.some(group => group.id === state.group)) state.group = groups[0]?.id || "";
-    const tabs = $("#parameter-tabs");
     const legacy = state.inputMode === "legacy";
-    tabs.classList.toggle("hidden", legacy);
+    const groups = legacy ? effectiveLegacyGroups(fields) : effectiveGroups(fields);
+    const groupKey = legacy ? "legacyGroup" : "group";
+    if (!groups.some(group => group.id === state[groupKey])) state[groupKey] = groups[0]?.id || "";
+    const tabs = $("#parameter-tabs");
+    $(".parameter-panel").classList.toggle("legacy-input-mode", legacy);
+    tabs.classList.toggle("legacy-tabs", legacy);
     $$("[data-input-mode]").forEach(node => {
       const active = node.dataset.inputMode === state.inputMode;
       node.classList.toggle("active", active);
       node.setAttribute("aria-pressed", String(active));
     });
-    $("#input-mode-description").textContent = legacy ? "原输入顺序 · Tab 逐项输入" : "按参数用途分组";
     tabs.replaceChildren();
+    const compactGroupLabels = { rating: "额定参数", elements: "自定义槽形", results: "历史记录" };
     groups.forEach(group => {
-      const count = fields.filter(field => (field.group || "_general") === group.id).length;
-      const tab = button(group.label || group.id, `parameter-tab${state.group === group.id ? " active" : ""}`, () => {
-        state.group = group.id;
+      const tab = button(legacy ? group.tabLabel : compactGroupLabels[group.id] || group.label || group.id, `parameter-tab${state[groupKey] === group.id ? " active" : ""}`, () => {
+        state[groupKey] = group.id;
         $("#parameter-search").value = "";
         renderEditor();
       });
-      tab.setAttribute("aria-pressed", String(state.group === group.id));
-      tab.append(el("span", "", count));
+      tab.dataset.parameterGroup = group.id;
+      tab.setAttribute("aria-pressed", String(state[groupKey] === group.id));
+      tab.title = group.label;
       tabs.append(tab);
     });
     $("#parameter-count").textContent = `${Object.keys(state.parameters).length} 个已载入字段`;
@@ -293,13 +296,13 @@
       container.append(el("p", "group-description", "没有匹配的参数。请尝试其他名称或符号。"));
       return;
     }
-    if (fields.some(field => field.role === "unknown")) container.append(el("p", "group-description warning", "部分原始字段的含义尚未确认；修改前请核对原设计资料。"));
-    if (fields.some(field => field.role === "output")) container.append(el("p", "group-description", "标记为「历史输出」的字段来自原始数据，仅供核对，不是本次计算结果。"));
+    if (fields.some(field => field.role === "unknown")) container.append(el("p", "group-description warning", "未识别字段"));
+    if (fields.some(field => field.role === "output")) container.append(el("p", "group-description", "历史输出 · 只读"));
     fields.forEach((field, index) => container.append(parameterField(field, index)));
     updateWireMode();
   }
-  function renderLegacyFields(container, search, matches) {
-    const fields = allFields(), remaining = new Map(fields.map(field => [field.key, field]));
+  function effectiveLegacyGroups(fields) {
+    const remaining = new Map(fields.map(field => [field.key, field]));
     const groups = legacyInputGroups.map(group => ({ ...group, fields: group.keys.split(" ").flatMap(key => {
       const field = remaining.get(key);
       remaining.delete(key);
@@ -307,20 +310,23 @@
     }) }));
     // Preserve schema extensions, custom geometry and historical fields too.
     effectiveGroups([...remaining.values()]).forEach(group => groups.push({
-      ...group, collapsed: true, fields: [...remaining.values()].filter(field => (field.group || "_general") === group.id),
+      ...group, fields: [...remaining.values()].filter(field => (field.group || "_general") === group.id),
     }));
+    const labels = { AA: "AA", BB: "BB", CC: "CC", identity: "基本", standards: "标准", options: "选项", elements: "槽形", results: "记录", _unknown: "其他" };
+    return groups.filter(group => group.fields.length).map(group => ({ ...group, tabLabel: labels[group.id] || group.label }));
+  }
+  function renderLegacyFields(container, search, matches) {
+    const groups = effectiveLegacyGroups(allFields());
     let index = 0;
     groups.forEach(group => {
+      if (!search && group.id !== state.legacyGroup) return;
       const visible = search && ![group.id, group.label].some(value => value.toLocaleLowerCase().includes(search))
         ? group.fields.filter(matches) : group.fields;
       if (!visible.length) return;
-      const section = el(group.collapsed ? "details" : "section", "legacy-input-group");
+      const section = el("section", "legacy-input-group");
       section.dataset.legacyGroup = group.id;
-      const heading = el(group.collapsed ? "summary" : "h3", "legacy-input-heading");
-      if (["AA", "BB", "CC"].includes(group.id)) heading.append(el("strong", "", group.id));
-      heading.append(el("span", "", group.label));
-      section.append(heading);
-      if (group.collapsed) section.open = Boolean(search);
+      section.setAttribute("aria-label", group.tabLabel);
+      if (search) section.append(el("h3", "legacy-input-heading", group.tabLabel));
       if (visible.some(field => field.role === "output")) section.append(el("p", "group-description", "历史输出 · 只读，不是本次计算结果。"));
       if (visible.some(field => field.role === "unknown")) section.append(el("p", "group-description warning", "未识别的原始字段，修改前请核对原设计资料。"));
       const grid = el("div", "legacy-input-grid");
@@ -331,11 +337,16 @@
     if (!index) container.append(el("p", "group-description", "没有匹配的参数。请尝试其他名称或符号。"));
   }
   function parameterField(field, index) {
+    const legacy = state.inputMode === "legacy";
     const card = el("div", "field");
+    if (!legacy && (field.key.length > 9 || ["SizeX", "Paihao"].includes(field.key))) card.classList.add("field-wide");
     const label = el("label", "field-label");
     const id = `parameter-${index}`;
     label.htmlFor = id;
-    label.append(el("span", "", field.label || field.key), el("span", "field-symbol", field.key));
+    const compactLabels = { zc: "转子槽型号", pfw: "机械损耗", ps: "杂散损耗", pfw_unit: "机械损耗单位", ps_unit: "杂散损耗单位", _wire_target: "目标槽满率", _curve: "转矩与电流曲线", _load_curve: "负载特性曲线", pfw_ref_rpm: "损耗参考转速" };
+    if (!legacy) label.append(el("span", "", compactLabels[field.key] || field.label || field.key));
+    label.append(el("span", "field-symbol", field.key));
+    if (legacy && field.unit) label.append(el("span", "legacy-unit", field.unit));
     const wrap = el("div", "input-wrap");
     const value = state.parameters[field.key];
     const input = el(field.type === "select" && field.role !== "output" ? "select" : "input");
@@ -343,16 +354,16 @@
     input.dataset.key = field.key;
     if (input.tagName === "SELECT") {
       const options = Array.isArray(field.options) ? field.options : [];
-      const blank = el("option", "", "未设置");
+      const blank = el("option", "", legacy ? "—" : "未设置");
       blank.value = "";
       input.append(blank);
       options.forEach(option => {
-        const node = el("option", "", option.label ?? option.value);
+        const node = el("option", "", legacy ? option.value : option.label ?? option.value);
         node.value = String(option.value);
         input.append(node);
       });
       if (value !== null && value !== undefined && !options.some(option => String(option.value) === String(value))) {
-        const original = el("option", "", `${value}（原始值）`);
+        const original = el("option", "", legacy ? value : `${value}（原始值）`);
         original.value = String(value);
         input.append(original);
       }
@@ -371,12 +382,13 @@
       wrap.classList.add("invalid");
       input.setAttribute("aria-invalid", "true");
     }
-    input.placeholder = field.default !== undefined ? `默认参考 ${field.default}` : "未设置";
+    input.placeholder = "—";
     const hintId = `hint-${index}`;
     input.setAttribute("aria-describedby", hintId);
     const hintParts = [];
     if (field.role === "output") hintParts.push("历史输出 · 只读");
     if (field.description) hintParts.push(field.description);
+    if (field.default !== undefined) hintParts.push(`默认参考 ${field.default}`);
     if (field.min !== undefined && field.min !== null) hintParts.push(`≥ ${field.min}`);
     if (field.max !== undefined && field.max !== null) hintParts.push(`≤ ${field.max}`);
     const hint = el("p", `field-hint${field.role === "unknown" ? " field-warning" : ""}`, hintParts.join(" · "));
@@ -398,7 +410,7 @@
       designChanged();
     });
     wrap.append(input);
-    if (field.unit) wrap.append(el("span", "unit", field.unit));
+    if (!legacy && field.unit) wrap.append(el("span", "unit", field.unit));
     card.append(label, wrap, hint);
     return card;
   }
@@ -406,7 +418,8 @@
     const automatic = Number(state.parameters._wire_target) > 0;
     const note = $("#wire-mode-note");
     note.classList.toggle("hidden", !automatic);
-    note.textContent = automatic ? "按目标槽满率反算：JJ / Djj / MM / Dmm 输入暂不采用。实际线规和槽满率将在计算结果中显示；将目标槽满率设为 0 可恢复固定线规。" : "";
+    note.textContent = automatic ? state.inputMode === "legacy" ? "自动选线 · CC 线规输入不采用（只读）" : "自动选线 · 线规输入暂不采用（只读）" : "";
+    note.title = automatic ? "JJ / Djj / MM / Dmm 输入暂不采用，实际线规见计算结果。目标槽满率设为 0 可恢复固定线规。" : "";
     $$("#parameter-fields input[data-key]").filter(input => ["JJ", "Djj", "MM", "Dmm"].includes(input.dataset.key)).forEach(input => {
       input.readOnly = automatic;
       input.setAttribute("aria-label", `${input.dataset.key}${automatic ? "，反算模式下输入不采用，只读" : "，固定线规输入"}`);

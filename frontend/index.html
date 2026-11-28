@@ -67,7 +67,7 @@
               <div class="panel-header"><div><span class="step-number">01</span><h2 id="parameter-title">设计参数</h2></div><div class="panel-actions"><button class="text-button" id="load-example">载入示例</button><button class="button button-small" data-go="catalog">从型号库选择</button></div></div>
               <div id="source-box" class="source-box"><span class="source-label">数据来源</span><span id="parameter-source">未载入数据</span></div>
               <div id="slot-workbench"></div>
-              <div class="input-mode-bar"><div id="input-mode-switch" role="group" aria-label="参数输入方式"><button type="button" class="input-mode active" data-input-mode="grouped" aria-pressed="true">分类输入</button><button type="button" class="input-mode" data-input-mode="legacy" aria-pressed="false">旧版输入 · AA / BB / CC</button></div><span id="input-mode-description" class="muted">按参数用途分组</span></div>
+              <div class="input-mode-bar"><div id="input-mode-switch" role="group" aria-label="参数输入方式"><button type="button" class="input-mode active" data-input-mode="grouped" aria-pressed="true">分类输入</button><button type="button" class="input-mode" data-input-mode="legacy" aria-pressed="false">旧版输入 · AA / BB / CC</button></div></div>
               <div class="editor-toolbar"><label class="search-field compact"><span aria-hidden="true">⌕</span><input type="search" id="parameter-search" placeholder="查找参数名称或符号" aria-label="查找参数"></label><span id="parameter-count" class="muted">0 个参数</span></div>
               <div id="parameter-tabs" class="parameter-tabs" aria-label="参数分组"></div>
               <form id="parameter-form" novalidate>
@@ -76,7 +76,7 @@
                 <div id="validation-errors" class="inline-error hidden" role="alert"></div>
                 <div class="parameter-footer"><button type="button" class="button" id="save-design">保存设计</button><button type="submit" class="button button-primary" id="calculate-button" disabled><span aria-hidden="true">▷</span> 运行计算</button></div>
               </form>
-              <details class="raw-details"><summary>查看完整原始参数</summary><p class="small muted">原始字段会完整保留；已识别的历史输出在编辑区只读展示，不作为本次计算结果。</p><pre id="raw-parameters">{}</pre></details>
+              <details class="raw-details"><summary title="原始字段完整保留，历史输出不作为本次计算结果。">查看完整原始参数</summary><pre id="raw-parameters">{}</pre></details>
             </section>
             <section class="panel result-panel" aria-labelledby="result-title">
               <div class="panel-header"><div><span class="step-number">02</span><h2 id="result-title">计算结果</h2></div><span id="result-badge" class="badge neutral">等待计算</span></div>

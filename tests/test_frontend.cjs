@@ -2032,30 +2032,46 @@ const editParameter = (ui, key, value) => {
   return input;
 };
 
-test('legacy input follows original AA BB CC order, includes every field once and searches across collapsed groups', async t => {
+const legacySheet = (ui, id) => {
+  const tab = ui.doc.querySelector(`#parameter-tabs [data-parameter-group="${id}"]`);
+  assert.ok(tab, `Sheet ${id} available`); tab.click();
+};
+
+test('legacy sheets show one group at a time in original order and search across all sheets', async t => {
   const keys = [...Object.values(originalInputOrder).flat(), 'Paihao', 'ATA', '_wire_target', 'N1', 'Bts'];
   const fields = keys.filter(key=>key!=='kW').reverse().map(key=>inputField(key, key==='Bts'?{role:'output',group:'results'}:key==='N1'?{group:'elements'}:{}));
   const ui = await app(t, path=>path==='/example'?{name:'原顺序',parameters:{...parameters,br1:6.5,custom_field:2}}:undefined, fields);
   ui.doc.querySelector('#load-example').click(); await settle(); switchInput(ui, 'legacy');
-  assert.equal(ui.doc.querySelector('#parameter-tabs').classList.contains('hidden'), true);
+  assert.equal(ui.doc.querySelector('#parameter-tabs').classList.contains('hidden'), false);
+  assert.equal(ui.doc.querySelector('#parameter-tabs .active').textContent, 'AA');
   for (const [group, order] of Object.entries(originalInputOrder)) {
-    assert.deepEqual([...ui.doc.querySelectorAll(`[data-legacy-group=${group}] [data-key]`)].map(n=>n.dataset.key), order);
+    legacySheet(ui,group);
+    assert.equal(ui.doc.querySelectorAll('[data-legacy-group]').length,1);
+    assert.deepEqual([...ui.doc.querySelectorAll(`#parameter-fields [data-key]`)].map(n=>n.dataset.key), order);
+    assert.equal(ui.doc.querySelector('.legacy-input-heading'),null,'No repeated heading or Chinese explanation');
+    for(const label of ui.doc.querySelectorAll('#parameter-fields .field-label')) assert.equal(label.children.length,1);
   }
-  const actual = [...ui.doc.querySelectorAll('#parameter-fields [data-key]')].map(n=>n.dataset.key);
+  const actual=[];
+  for(const id of [...ui.doc.querySelectorAll('#parameter-tabs button')].map(n=>n.dataset.parameterGroup)){
+    legacySheet(ui,id);actual.push(...[...ui.doc.querySelectorAll('#parameter-fields [data-key]')].map(n=>n.dataset.key));
+  }
   assert.equal(new Set(actual).size, actual.length);
   assert.deepEqual(actual.slice().sort(), ['SizeX', ...keys, 'custom_field'].sort());
-  assert.equal(ui.doc.querySelector('[data-key=Bts]').readOnly, true);
-  const custom = ui.doc.querySelector('[data-key=custom_field]').closest('details'); assert.equal(custom.open, false);
-  editParameter(ui, 'br1', 7.2);
+  legacySheet(ui,'results');assert.equal(ui.doc.querySelector('[data-key=Bts]').readOnly, true);
+  legacySheet(ui,'CC');editParameter(ui, 'br1', 7.2);
   const search = ui.doc.querySelector('#parameter-search');
   search.value='custom_field'; search.dispatchEvent(new ui.w.Event('input'));
-  assert.equal(ui.doc.querySelector('[data-key=custom_field]').closest('details').open, true);
+  assert.equal(ui.doc.querySelector('[data-key=custom_field]').closest('[data-legacy-group]').dataset.legacyGroup, '_unknown');
   search.value='bb'; search.dispatchEvent(new ui.w.Event('input'));
   assert.deepEqual([...ui.doc.querySelectorAll('#parameter-fields [data-key]')].map(n=>n.dataset.key), originalInputOrder.BB);
   search.value='no_such_parameter'; search.dispatchEvent(new ui.w.Event('input'));
   assert.match(ui.doc.querySelector('#parameter-fields').textContent,/没有匹配/);
   search.value=''; search.dispatchEvent(new ui.w.Event('input'));
+  assert.equal(ui.doc.querySelectorAll('[data-legacy-group]').length,1);
+  assert.equal(ui.doc.querySelector('[data-legacy-group]').dataset.legacyGroup,'CC');
   assert.equal(ui.doc.querySelector('[data-key=br1]').value, '7.2');
+  switchInput(ui,'grouped');switchInput(ui,'legacy');
+  assert.equal(ui.doc.querySelector('#parameter-tabs .active').textContent,'CC');
 });
 
 test('input modes share draft, validation, calculate and save values without invalidating an unchanged result', async t => {
@@ -2071,11 +2087,17 @@ test('input modes share draft, validation, calculate and save values without inv
   ui.doc.querySelector('#load-example').click(); await settle();
   const raw = ()=>JSON.parse(ui.doc.querySelector('#raw-parameters').textContent);
   switchInput(ui,'legacy'); switchInput(ui,'grouped'); assert.deepEqual(raw(), initial);
-  editParameter(ui,'Q1',3.5); switchInput(ui,'legacy');
+  editParameter(ui,'Q1',3.5); switchInput(ui,'legacy'); legacySheet(ui,'BB');
   assert.equal(ui.doc.querySelector('[data-key=Q1]').getAttribute('aria-invalid'),'true');
   const submit=()=>ui.doc.querySelector('#parameter-form').dispatchEvent(new ui.w.Event('submit',{cancelable:true}));
+  legacySheet(ui,'AA');
   submit(); await settle(); assert.equal(calculated,undefined); assert.match(ui.doc.querySelector('#validation-errors').textContent,/整数/);
-  editParameter(ui,'Q1',48); editParameter(ui,'Djj',1.23); editParameter(ui,'Jiefa','△'); editParameter(ui,'_curve',0);
+  legacySheet(ui,'BB');assert.equal(ui.doc.querySelector('[data-key=Q1]').getAttribute('aria-invalid'),'true');
+  editParameter(ui,'Q1',48);legacySheet(ui,'CC');editParameter(ui,'Djj',1.23);
+  legacySheet(ui,'AA');editParameter(ui,'Jiefa','△');
+  assert.deepEqual([...ui.doc.querySelector('[data-key=Jiefa]').options].map(n=>n.textContent),['—','Y','△']);
+  legacySheet(ui,'options');editParameter(ui,'_curve',0);
+  assert.equal(ui.doc.querySelector('[data-key=_curve]').selectedOptions[0].textContent,'0');
   switchInput(ui,'grouped'); assert.equal(ui.doc.querySelector('[data-key=Djj]').value,'1.23'); submit(); await settle();
   assert.deepEqual(calculated,{...initial,Q1:48,Djj:1.23,Jiefa:'△',_curve:0});
   switchInput(ui,'legacy'); assert.equal(ui.doc.querySelector('#stale-result'),null);
@@ -2083,7 +2105,7 @@ test('input modes share draft, validation, calculate and save values without inv
   await settle(); assert.deepEqual(saved.parameters,calculated); assert.equal(saved.author,'张工');
   ui.doc.querySelector('#load-example').click(); await settle();
   assert.equal(ui.doc.querySelector('[data-input-mode=legacy]').getAttribute('aria-pressed'),'true');
-  assert.deepEqual(raw(),initial);
+  assert.deepEqual(raw(),initial);legacySheet(ui,'BB');
   assert.equal(ui.doc.querySelector('[data-key=Q1]').getAttribute('aria-invalid'),null);
 });
 
@@ -2091,9 +2113,9 @@ test('legacy mode remembers preference and respects automatic wire selection',as
   const ui=await app(t,path=>path==='/example'?{name:'自动选线',parameters:{...parameters,JJ:2,Djj:.8,MM:0,Dmm:0,_wire_target:.75}}:undefined,
     ['JJ','Djj','MM','Dmm','_wire_target'].map(key=>inputField(key)),w=>w.localStorage.setItem('dcsj.parameterInputMode','legacy'));
   assert.equal(ui.doc.querySelector('[data-input-mode=legacy]').getAttribute('aria-pressed'),'true');
-  ui.doc.querySelector('#load-example').click();await settle();
+  ui.doc.querySelector('#load-example').click();await settle();legacySheet(ui,'CC');
   for(const key of ['JJ','Djj','MM','Dmm']) assert.equal(ui.doc.querySelector(`[data-key=${key}]`).readOnly,true);
-  editParameter(ui,'_wire_target',0);
+  legacySheet(ui,'options');editParameter(ui,'_wire_target',0);legacySheet(ui,'CC');
   for(const key of ['JJ','Djj','MM','Dmm']) assert.equal(ui.doc.querySelector(`[data-key=${key}]`).readOnly,false);
   switchInput(ui,'grouped');assert.equal(ui.w.localStorage.getItem('dcsj.parameterInputMode'),'grouped');
 });
@@ -2104,4 +2126,33 @@ test('input mode remains usable when browser storage is unavailable',async t=>{
   });
   ui.doc.querySelector('#load-example').click();await settle();switchInput(ui,'legacy');
   editParameter(ui,'kW',15);switchInput(ui,'grouped');assert.equal(ui.doc.querySelector('[data-key=kW]').value,'15');
+});
+
+test('compact categorized inputs retain units, tooltip metadata and validation',async t=>{
+  let calculated=false;
+  const ui=await app(t,path=>{
+    if(path==='/example')return {name:'紧凑输入',parameters:{...parameters,f:50,zc:6,_wire_target:0,JJ:2,ATA1:.9}};
+    if(path==='/calculate'){calculated=true;return snapshot('compact-input');}
+  },[
+    inputField('f',{label:'电源频率',unit:'Hz',min:1,max:400,default:50,description:'频率输入说明'}),
+    inputField('zc',{label:'转子槽型号(>20为自定义槽型)'}),
+    inputField('_wire_target',{label:'目标槽满率（0 为固定线规）',min:0,max:.99}),
+    inputField('JJ'),inputField('ATA1',{label:'历史效率',role:'output'}),
+  ]);
+  ui.doc.querySelector('#load-example').click();await settle();
+  const frequency=ui.doc.querySelector('[data-key=f]'),card=frequency.closest('.field');
+  assert.equal(card.querySelector('.field-label').textContent,'电源频率f');
+  assert.equal(card.querySelector('.unit').textContent,'Hz');
+  for(const text of ['频率输入说明','默认参考 50','≥ 1','≤ 400'])assert.ok(card.title.includes(text));
+  assert.equal(frequency.placeholder,'—');assert.equal(frequency.min,'1');assert.equal(frequency.max,'400');
+  assert.match(ui.doc.getElementById(frequency.getAttribute('aria-describedby')).textContent,/频率输入说明/);
+  assert.equal(ui.doc.querySelector('[data-key=zc]').closest('.field').querySelector('label').textContent,'转子槽型号zc');
+  assert.match(ui.doc.querySelector('[data-key=zc]').closest('.field').title,/>20为自定义槽型/);
+  assert.equal(ui.doc.querySelector('[data-key=ATA1]').readOnly,true);
+  assert.equal(ui.doc.querySelector('.group-description').textContent,'历史输出 · 只读');
+  editParameter(ui,'_wire_target',.8);assert.equal(ui.doc.querySelector('[data-key=JJ]').readOnly,true);
+  assert.match(ui.doc.querySelector('#wire-mode-note').title,/目标槽满率设为 0/);
+  editParameter(ui,'f',0);
+  ui.doc.querySelector('#parameter-form').dispatchEvent(new ui.w.Event('submit',{cancelable:true}));await settle();
+  assert.equal(calculated,false);assert.match(ui.doc.querySelector('#validation-errors').textContent,/不得小于 1/);
 });

@@ -60,23 +60,50 @@
 #input-mode-switch{display:flex;padding:3px;background:#f0f4f2;border-radius:6px;gap:3px}
 .input-mode{border:1px solid transparent;border-radius:4px;background:transparent;color:#687f78;padding:5px 9px;font-size:11px;line-height:1.5}
 .input-mode.active{background:#fff;border-color:#d7e5df;color:var(--teal);font-weight:600}
-#input-mode-description{font-size:10px}
-.parameter-fields.legacy-fields{display:block;padding:12px 16px;max-height:740px}
-.legacy-input-group{margin:0 0 14px;min-width:0}
+.legacy-input-mode .input-mode-bar{padding-top:8px}
+.legacy-input-mode .editor-toolbar{padding-top:8px;padding-bottom:8px}
+.parameter-tabs.legacy-tabs{gap:3px;padding-bottom:7px}
+.legacy-tabs .parameter-tab{padding:4px 9px}
+.parameter-fields.legacy-fields{display:block;padding:10px 16px;max-height:520px}
+.legacy-input-group{margin:0 0 10px;min-width:0}
 .legacy-input-group:last-child{margin-bottom:0}
-.legacy-input-heading{display:flex;align-items:center;gap:8px;font-size:11px;font-weight:500;margin:0 0 7px;padding:5px 0;border-bottom:1px solid #e5ece8;color:#5f776e}
-.legacy-input-heading strong{font:600 13px/1.4 "SFMono-Regular",Consolas,monospace;color:#245e48}
-details.legacy-input-group>summary{cursor:pointer;display:list-item;list-style-position:inside}
-.legacy-input-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 10px}
-.legacy-input-group[data-legacy-group=identity] .legacy-input-grid,.legacy-input-group[data-legacy-group=options] .legacy-input-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.legacy-input-heading{font-size:11px;font-weight:600;margin:0 0 5px;padding:0 0 4px;border-bottom:1px solid #e5ece8;color:#245e48}
+.legacy-input-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px 7px}
+.legacy-input-group[data-legacy-group=identity] .legacy-input-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.legacy-input-group[data-legacy-group=options] .legacy-input-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
 .legacy-fields .field{min-width:0}
-.legacy-fields .field-label{gap:5px;margin-bottom:3px;align-items:baseline;font-size:10px;font-weight:400}
-.legacy-fields .field-label>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#74867f}
-.legacy-fields .field-symbol{order:-1;flex:none;color:#314e41;font-size:11px;font-weight:600}
-.legacy-fields .input-wrap{min-height:30px;border-radius:3px}
-.legacy-fields .input-wrap input,.legacy-fields .input-wrap select{padding:4px 6px;font-size:12px;line-height:20px;font-variant-numeric:tabular-nums}
-.legacy-fields .input-wrap .unit{font-size:9px;padding:0 5px 0 1px}
+.legacy-fields .field-label{gap:2px;margin-bottom:1px;align-items:baseline;line-height:15px;font-weight:400}
+.legacy-fields .field-symbol{color:#314e41;font-size:10px;font-weight:600;overflow-wrap:anywhere;flex-shrink:1;min-width:0}
+.legacy-unit{font-size:9px;color:#87969b;white-space:nowrap}
+.legacy-fields .input-wrap{min-height:27px;border-radius:3px}
+.legacy-fields .input-wrap input,.legacy-fields .input-wrap select{padding:3px 5px;font-size:12px;line-height:19px;font-variant-numeric:tabular-nums}
 .legacy-fields .field-hint{display:none}
 .legacy-fields .group-description{font-size:10px;margin:0 0 8px}
-@container(max-width:490px){.legacy-input-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@container(max-width:380px){.legacy-input-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.input-mode-bar{padding:12px 15px 0}}
+.legacy-input-mode .parameter-footer{padding:10px 16px}
+@container(min-width:720px){.legacy-input-grid{grid-template-columns:repeat(8,minmax(0,1fr))}}
+@container(min-width:1040px){.legacy-input-grid{grid-template-columns:repeat(12,minmax(0,1fr))}}
+@container(max-width:520px){.legacy-input-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.legacy-input-group[data-legacy-group=options] .legacy-input-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container(max-width:380px){.legacy-input-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.input-mode-bar{padding:8px 15px 0}}
+@container(max-width:280px){.legacy-input-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Compact categorized inputs; descriptions remain available as field tooltips. */
+.parameter-panel:not(.legacy-input-mode) .input-mode-bar{padding-top:8px}
+.parameter-panel:not(.legacy-input-mode) .editor-toolbar{padding-top:8px;padding-bottom:8px}
+.parameter-panel:not(.legacy-input-mode) .parameter-tabs{gap:3px;padding-bottom:8px}
+.parameter-panel:not(.legacy-input-mode) .parameter-tab{padding:4px 8px}
+.parameter-fields:not(.legacy-fields){grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 10px;padding:12px 16px;max-height:520px}
+.parameter-fields:not(.legacy-fields) .field{min-width:0}
+.parameter-fields:not(.legacy-fields) .field-wide{grid-column:span 2}
+.parameter-fields:not(.legacy-fields) .field-label{font-size:11px;line-height:16px;gap:4px;margin-bottom:2px;align-items:baseline}
+.parameter-fields:not(.legacy-fields) .field-label>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.parameter-fields:not(.legacy-fields) .field-symbol{font-size:10px;flex-shrink:0}
+.parameter-fields:not(.legacy-fields) .input-wrap{min-height:30px;border-radius:4px}
+.parameter-fields:not(.legacy-fields) .input-wrap input,.parameter-fields:not(.legacy-fields) .input-wrap select{padding:4px 6px;font-size:12px;line-height:20px;font-variant-numeric:tabular-nums}
+.parameter-fields:not(.legacy-fields) .input-wrap .unit{font-size:9px;padding:0 6px 0 2px}
+.parameter-fields:not(.legacy-fields) .field-hint{display:none}
+.parameter-fields:not(.legacy-fields) .group-description{padding:4px 7px;font-size:10px;line-height:16px}
+.parameter-panel:not(.legacy-input-mode) .parameter-footer{padding:10px 16px}
+.parameter-panel:not(.legacy-input-mode) .wire-mode-note{margin:8px 16px 0;padding:5px 8px;font-size:11px}
+@container(min-width:800px){.parameter-fields:not(.legacy-fields){grid-template-columns:repeat(6,minmax(0,1fr))}}
+@container(max-width:520px){.parameter-fields:not(.legacy-fields){grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container(max-width:420px){.parameter-fields:not(.legacy-fields){grid-template-columns:repeat(2,minmax(0,1fr))}}
