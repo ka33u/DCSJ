@@ -1628,6 +1628,17 @@ test('main slot save-only controls never preview, bind or change design paramete
  assert.equal(applies,0);assert.equal(p.hr0,.7);assert.equal(calls.length,2);assert.equal(calls[1].body.document.schema_version,2);
 });
 
+test('slot summary shows cross-unit identity and effective TX width without rewriting the snapshot',t=>{
+ const dom=new JSDOM('<main></main>',{runScripts:'outside-only'});const w=dom.window;t.after(()=>w.close());
+ w.eval(readFileSync(resolve(root,'frontend/slot-picker.js'),'utf8'));
+ const data={entries:[{side:'rotor',name:'<共享槽>',drawing:'DRAW-1',status:'recognized',recognition:{cross_module:true,derived:{br2:{input_mm:3,effective_mm:3.1}}}}]};
+ const before=JSON.stringify(data),view=w.SlotPicker.summary(data);
+ assert.match(view.textContent,/跨单位尺寸识别一致/);assert.match(view.textContent,/原核采用 br2 3.1 mm（输入 3 mm）/);
+ assert.equal(view.querySelector('共享槽'),null);assert.equal(JSON.stringify(data),before);
+ const legacy=w.SlotPicker.summary({entries:[{side:'stator',name:'Old',status:'recognized'}]});
+ assert.match(legacy.textContent,/尺寸识别一致/);assert.doesNotMatch(legacy.textContent,/原核采用|跨单位/);
+});
+
 test('compact slot catalog shows paired names and clears old aliases when dimensions change',async t=>{
  const dom=new JSDOM(readFileSync(resolve(root,'frontend/slots.html'),'utf8'),{url:'http://dcsj.invalid/slots',runScripts:'outside-only'});
  const w=dom.window,d=w.document;t.after(()=>w.close());w.DCSJAuth={ready:Promise.resolve({username:'张工'}),username:()=> '张工'};w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};
@@ -1810,6 +1821,24 @@ test('TX engineering results show snapshot wire gauges, all slot fills and flux 
   assert.ok(!text.includes('NaN'));assert.equal(panel.querySelectorAll('.flux-panel .engineering-values>div').length,6);
   const before=panel.innerHTML,input=a.doc.querySelector('[name=A1]');input.value='4';input.dispatchEvent(new a.w.Event('input'));
   assert.equal(panel.innerHTML,before);assert.match(a.doc.querySelector('#result-status').textContent,/参数已修改/);
+});
+
+test('TX opens a standalone historical result without showing the empty editor or changing the snapshot',async t=>{
+  let record;
+  const a=await txApp(t,(req,{p,result})=>{
+    record={id:'tx-history',parameters:{...p},name:p.TYP,result,created_at:created};
+    if(req.path==='/calculations')return {items:[record]};
+    if(req.path==='/calculations/tx-history')return record;
+  },{loadExample:false});
+  assert.equal(a.doc.querySelector('#workbench-empty').hidden,false);
+  a.doc.querySelector('#history-open').click();await until(()=>a.doc.querySelector('#records-list button'),'TX history list');
+  a.doc.querySelector('#records-list button').click();await until(()=>!a.doc.querySelector('#results').hidden,'Historical result');
+  assert.equal(a.doc.querySelector('#workbench-empty').hidden,true);
+  assert.equal(a.doc.querySelector('#parameter-workspace').hidden,true);
+  assert.equal(a.doc.querySelector('#calculate').disabled,true);
+  assert.match(a.doc.querySelector('#result-status').textContent,/当前参数未被替换/);
+  assert.equal(a.doc.querySelector('#report-link').getAttribute('href'),'/tx/reports/tx-history');
+  assert.equal(a.calls.some(c=>c.path==='/calculate'),false);
 });
 
 test('TX missing legacy engineering values stay unknown instead of becoming zero or NaN',async t=>{

@@ -72,18 +72,17 @@ def compact(doc):
 
 def vector(doc):
     if issues(doc):return None
-    p,g=doc['parameters'],doc['geometry'];side,module=doc['side'],doc['module']
-    values={k:number(p[k]) for k in required(doc)}
-    values.update({k:number(g[k]) for k in (['stator_outer_mm','bore_mm'] if side=='stator' else ['rotor_inner_mm'])})
-    if side=='rotor':
-        values['neck_diameter_mm']=number(g['rotor_outer_mm'])-2*values.pop('hr0')*(10 if module=='tx' else 1)
-    return values
+    from .slot_units import native_vector
+    return native_vector(doc)
 
 
 def signature(doc):
     values=vector(doc)
     if values is None:return None
-    payload=[doc['module'],doc['side'],{k:round(v,6) for k,v in values.items()}]
+    from .slot_units import shared_profile
+    shared,_=shared_profile(doc)
+    if shared:values=shared['values']
+    payload=[shared['family'] if shared else doc['module'],doc['side'],{k:round(v,6) for k,v in values.items()}]
     return hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
 
 
@@ -101,25 +100,28 @@ def from_parameters(parameters,side,module='main'):
 
 @lru_cache(maxsize=8)
 def _prepared(serialized):
+    from .slot_units import shared_profile
     items=json.loads(serialized)
-    return [(item,vector(item['document'])) for item in items if not issues(item['document'])]
+    return [(item,vector(item['document']),shared_profile(item['document'])[0])
+            for item in items if not issues(item['document'])]
 
 
 def recognize(parameters,module='main'):
+    from .slot_units import describe,shared_profile,equal_values,LENGTH_TOLERANCE_MM,ANGLE_TOLERANCE_DEG
     # Re-read current user revisions each time; changing a name or library entry
     # must also change the next result even when the electromagnetic cache hits.
-    data=slots.search(module=module,limit=20000)['items']
+    data=slots.search(limit=20000)['items']
     prepared=_prepared(json.dumps(data,ensure_ascii=False,sort_keys=True))
     result=[]
     for side in slots.SIDES:
-        actual=vector(from_parameters(parameters,side,module));matched=[]
-        for item,expected in prepared:
-            if item['document']['side']!=side or item['document']['module']!=module or actual is None:continue
-            if actual.keys()!=expected.keys():continue
-            def equal(key):
-                tolerance=0 if key in INTEGER_KEYS else .1 if key in ANGLE_KEYS else .001 if module=='tx' and key in slots.TX_KEYS[side] else .01
-                return abs(actual[key]-expected[key])<=tolerance+1e-9
-            if all(equal(key) for key in expected):matched.append(item)
+        doc=from_parameters(parameters,side,module);actual=vector(doc);matched=[]
+        shared=shared_profile(doc)[0] if actual is not None else None
+        for item,expected,candidate in prepared:
+            if item['document']['side']!=side or actual is None:continue
+            native_match=item['document']['module']==module and equal_values(actual,expected)
+            shared_match=(shared is not None and candidate is not None and
+                          shared['family']==candidate['family'] and equal_values(shared['values'],candidate['values']))
+            if native_match or shared_match:matched.append(item)
         pairs=[]
         for item in matched:
             for pair in identities(item):
@@ -127,9 +129,17 @@ def recognize(parameters,module='main'):
         result.append({'side':side,'status':'recognized' if len(pairs)==1 else 'ambiguous' if pairs else 'unrecognized',
                        'name':' / '.join(dict.fromkeys(p['name'] for p in pairs)) or '未识别',
                        'drawing':' / '.join(dict.fromkeys(p['drawing'] for p in pairs if p['drawing'])),
-                       'identities':pairs,'references':[i['reference'] for i in matched],'reference':None,'revision':None,'document':None})
-    return {'method':'dimension-neck-diameter-v1','entries':result,
-            'note':'按实际尺寸识别；转子按 D2−2×hr0 核对同一槽颈底位置。多图号同时相符时全部显示，不自动指定。'}
+                       'identities':pairs,'references':[i['reference'] for i in matched],'reference':None,'revision':None,'document':None,
+                       'recognition':{**describe(doc),'input_module':module,
+                           'matched_modules':sorted({i['document']['module'] for i in matched}),
+                           'cross_module':any(i['document']['module']!=module for i in matched),
+                           'matched_bases':([{'reference':i['reference'],
+                               'rotor_outer_mm':i['document']['geometry']['rotor_outer_mm'],
+                               'hr0_mm':i['document']['parameters']['hr0']*(10 if i['document']['module']=='tx' else 1)}
+                               for i in matched] if side=='rotor' else [])}})
+    return {'method':'dimension-mm-family-v2','entries':result,
+            'tolerance_mm':LENGTH_TOLERANCE_MM,'angle_tolerance_deg':ANGLE_TOLERANCE_DEG,
+            'note':'槽尺寸统一换算 mm，按已验证轮廓跨程序识别；转子按 D2−2×hr0 核对槽颈底位置。特殊槽形保留同模块识别，多图号同时相符时全部显示。'}
 
 
 def snapshot(parameters,module='main',details=None):
@@ -138,6 +148,14 @@ def snapshot(parameters,module='main',details=None):
     base=slots.snapshot(parameters,module=module,resolved={},details=details)
     for entry,manual in zip(found['entries'],base['entries']):entry['area']=manual['area']
     found['geometry_check']=base['geometry_check']
+    check=found['geometry_check'];g=check['geometry']
+    for basis in found['entries'][1]['recognition']['matched_bases']:
+        expected=basis['hr0_mm']+(g['rotor_outer_mm']-basis['rotor_outer_mm'])/2
+        check['checks'].append({'key':'matched_hr0_link','reference':basis['reference'],
+            'passed':expected>=0 and abs(g['hr0_mm']-expected)<=found['tolerance_mm']/2+1e-9,
+            'expected_hr0_mm':expected,'tolerance_mm':found['tolerance_mm']/2,
+            'message':f'同一槽颈底基准：按本次外径 hr0 应为 {expected:g} mm；当前 {g["hr0_mm"]:g} mm'})
+        check['hr0_reference_available']=True
     return found
 
 
@@ -155,8 +173,10 @@ def permissions(item,actor=None):
 
 
 def profiles(q='',side=None,module=None,limit=40,offset=0,*,actor=None):
+    from .slot_units import describe
     groups={}
-    for item in slots.search(side=side,module=module,limit=20000)['items']:
+    for item in slots.search(side=side,limit=20000)['items']:
+        if module and module not in describe(item['document'])['modules']:continue
         geometry_key=signature(item['document'])
         if geometry_key is None:continue
         # Personal copies are independently owned/versioned, even when the
@@ -170,7 +190,7 @@ def profiles(q='',side=None,module=None,limit=40,offset=0,*,actor=None):
                 if pair not in known:group['document']['aliases'].append(pair);known.append(pair)
     terms=q.casefold().split()
     items=[item for item in groups.values() if all(term in (item['name']+' '+json.dumps(item['document'],ensure_ascii=False)).casefold() for term in terms)]
-    return {'items':[permissions(i,actor) for i in items[offset:offset+limit]],'total':len(items),'limit':limit,'offset':offset}
+    return {'items':[permissions(i,actor)|{'recognition':describe(i['document'])} for i in items[offset:offset+limit]],'total':len(items),'limit':limit,'offset':offset}
 
 
 def save_profile(name,doc,identity=None,expected_revision=None,*,actor=None,operation=None,copied_from=None):
@@ -189,4 +209,5 @@ def save_profile(name,doc,identity=None,expected_revision=None,*,actor=None,oper
     else:raise InputError([{'field':'operation','message':'无效的保存操作'}])
     if copied_from:slots.get(copied_from)  # Validate a frozen source reference; never write it.
     saved=library.save('slots',name,doc,identity,expected_revision,actor=actor,copied_from=copied_from or '')
-    return permissions(saved|{'origin':'user','operation':operation},actor)
+    from .slot_units import describe
+    return permissions(saved|{'origin':'user','operation':operation,'recognition':describe(saved['document'])},actor)

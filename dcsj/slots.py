@@ -1,7 +1,8 @@
 """Versioned slot references, native parameter sets and explicit geometry checks.
 
 Reference drawings alone never supply undocumented slot dimensions. Main and TX
-parameter sets stay separate: their type codes and units are not interchangeable.
+parameter sets retain native codes and units. slot_units normalizes verified
+contours for recognition without converting or applying stored input documents.
 """
 from functools import lru_cache
 import hashlib

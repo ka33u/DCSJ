@@ -15,7 +15,10 @@ window.SlotPicker = (() => {
     const labels={...statuses,recognized:'尺寸识别一致',ambiguous:'同尺寸多个名称或图号',unrecognized:'未识别'};
     for(const e of data?.entries||[]){const row=node('div',undefined,'slot-summary-row');row.append(node('strong',names[e.side]+' · '+(e.identities?.length>1?'同尺寸多个名称或图号':e.name)));
       if(e.identities?.length>1){for(const pair of e.identities)row.append(node('span',pair.name+' · '+(pair.drawing||'未填写图号')));}
-      else row.append(node('span',(e.drawing?'图号 '+e.drawing+' · ':'')+(labels[e.status]||e.status)));
+      else row.append(node('span',(e.drawing?'图号 '+e.drawing+' · ':'')+(e.status==='recognized'&&e.recognition?.cross_module?'跨单位尺寸识别一致':e.status==='unrecognized'&&e.recognition?.scope==='native'?'未识别 · 仅同格式比对':labels[e.status]||e.status)));
+      if(e.recognition?.reason)row.title=e.recognition.reason;
+      const width=e.recognition?.derived?.br2;
+      if(width&&Math.abs(width.input_mm-width.effective_mm)>1e-9)row.append(node('span',`原核采用 br2 ${number(width.effective_mm)} mm（输入 ${number(width.input_mm)} mm）`));
       host.append(row);
     }return host;
   }

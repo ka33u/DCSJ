@@ -76,11 +76,14 @@ def test_calculation_ignores_old_bindings_and_refreshes_names_even_with_cached_e
     assert client.get('/api/v1/calculations/'+frozen['calculation_id']).json()['slots']==frozen['slots']
 
 
-def test_tx_dimensions_do_not_match_main_codes_or_units(client,monkeypatch):
+def test_tx_dimensions_match_main_after_verified_unit_and_field_conversion(client,monkeypatch):
     monkeypatch.setattr(slots,'resource_entries',lambda:[])
     ids.save_profile('Main',document('stator'))
     tx={'D1':20,'D3':12,'G':.05,'D4':3,'Q1':36,'b01':.2,'Hs0':.1,'DXJJ':30,'bs1':.4,'bs2':.6,'hs12':1.4}
-    assert ids.recognize(tx,'tx')['entries'][0]['status']=='unrecognized'
+    result=ids.recognize(tx,'tx')['entries'][0]
+    assert result['name']=='Main' and result['recognition']['cross_module']
+    assert result['recognition']['dimensions_mm']['bs1']==4
+    assert ids.recognize({**tx,'bs1':4},'tx')['entries'][0]['status']=='unrecognized'
 
 
 def test_grouping_never_mutates_resource_aliases_or_retains_archived_names(client,monkeypatch):

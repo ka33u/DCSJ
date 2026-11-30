@@ -27,7 +27,7 @@
   }
   function go(view){navigate(view).catch(e=>notice(e.message,true));}
   async function task(fn){if(state.busy)return;busy(true);try{await fn();}catch(e){notice(e.message,true);}finally{busy(false);}}
-  function changed(){state.changed=true;slotPicker?.update();if(state.result)$('result-status').textContent='参数已修改；下方保留上次计算快照，请重新计算。';}
+  function changed(){state.changed=true;slotPicker?.update();if(state.result)$('result-status').textContent='参数已修改 · 当前显示上次计算快照，请重新计算。';}
   function discard(){return !state.changed||confirm('当前参数尚未保存为设计版本，确定载入其他方案吗？');}
   function fieldLabel(field){
     const coil=/^(NDXP|YDXP)\((\d+)\)$/.exec(field.key);
@@ -36,9 +36,11 @@
   function input(field,index){
     const label=document.createElement('label');label.className='parameter-field';label.dataset.key=field.key;
     if(field.type==='text')label.classList.add('wide');
+    label.title=[fieldLabel(field),field.key,field.unit].filter(Boolean).join(' · ');
     const title=document.createElement('span');title.className='field-caption';
-    const text=document.createElement('strong');text.textContent=fieldLabel(field);
-    const small=document.createElement('small');small.textContent=field.key+(field.unit?' · '+field.unit:'');
+    const compactLabels={E4:'效率参考',E6:'功率因数参考',TMN:'最大转矩参考',TQN:'启动转矩参考',ISN:'启动电流参考',GGP:'冲片材料',D4:'转子内径',M1:'定子绕组类型',M2:'转子槽型',Y:'统一节距',Z1:'平均槽导体数',N6:'第一线规根数',N7:'第二线规根数',D6:'第一线规直径',D7:'第二线规直径'};
+    const text=document.createElement('strong');text.textContent=compactLabels[field.key]||fieldLabel(field);
+    const small=document.createElement('small');small.textContent=[text.textContent===field.key?'':field.key,field.unit==='V（线电压）'?'V（线）':field.unit].filter(Boolean).join(' ');
     title.append(text,small);
     const el=document.createElement('input');el.id='tx-parameter-'+index;label.htmlFor=el.id;el.name=field.key;
     el.type=field.type==='number'?'number':'text';el.setAttribute('aria-label',fieldLabel(field));
@@ -62,23 +64,18 @@
       const index=state.groups.length,tab=document.createElement('button'),panel=document.createElement('section');
       tab.type='button';tab.className='parameter-tab';tab.id='tx-tab-'+index;tab.setAttribute('role','tab');
       tab.setAttribute('aria-controls','tx-panel-'+index);tab.append(document.createTextNode(name));
-      const count=document.createElement('span');count.textContent=views.length;count.className='tab-count';tab.append(count);
       tab.addEventListener('click',()=>selectGroup(name));tabs.append(tab);
       panel.id='tx-panel-'+index;panel.className='parameter-panel';panel.setAttribute('role','tabpanel');
       panel.setAttribute('aria-labelledby',tab.id);panel.tabIndex=0;
-      const heading=document.createElement('h3');heading.textContent=name;heading.className='group-heading';panel.append(heading);
       const grid=document.createElement('div');grid.className=name==='线圈组'?'coils-input':'fields';
       if(name==='线圈组'){
+        grid.title='从第 1 组连续填写，不用的组填 0。匝数支持半匝，节距单位为槽。';
         const headings=[['线圈组',1,1],...Array.from({length:6},(_,i)=>[String(i+1),1,i+2]),['匝数',2,1],['节距 / 槽',3,1]];
         for(const [text,row,column] of headings){const node=document.createElement('strong');node.textContent=text;node.style.gridRow=row;node.style.gridColumn=column;grid.append(node);}
         for(const view of views){const match=/^(NDXP|YDXP)\((\d+)\)$/.exec(view.field.key);if(match){view.label.classList.add(match[1]==='NDXP'?'coil-turns':'coil-pitch');view.label.style.setProperty('--coil-column',Number(match[2])+1);}}
       }
       for(const view of views){view.home=grid;grid.append(view.label);}
       panel.append(grid);
-      if(name==='线圈组'){
-        const help=document.createElement('p');help.className='group-help';
-        help.textContent='从第 1 组连续填写，不用的组填 0。匝数支持半匝，节距单位为槽。';panel.append(help);
-      }
       host.append(panel);state.groups.push({name,tab,panel,views});
     }
     const searchTab=document.createElement('button');searchTab.id='parameter-search-tab';searchTab.type='button';
@@ -246,7 +243,7 @@
       return `<div class="metric${known?(failed?' metric-out-of-standard':' metric-within-standard'):''}" data-metric="${key}" title="${esc(`${status}；计算值 ${actual??'未记录'}；参考 ${target??'未设置'}${source?' ('+source+')':''}`)}" aria-label="${esc(`${label}：${value}${unit}，${reference}，${status}`)}"><small>${label}</small><strong>${value}<em>${unit}</em></strong><div class="metric-standard">${reference}</div></div>`;
     }).join('');
   }
-  function render(record){state.result=record;if(window.SlotPicker)$('slot-result').replaceChildren(window.SlotPicker.summary(record.result.slots));const r=record.result,m=r.metrics;$('results').hidden=false;$('result-name').textContent=record.name;$('result-status').textContent=`${new Date(record.created_at).toLocaleString('zh-CN')} · 资源 ${r.resource_version} · 计算快照`;$('report-link').href='/tx/reports/'+encodeURIComponent(record.id);$('legacy-report-link').href='/tx/reports/'+encodeURIComponent(record.id)+'?layout=legacy';$('metric-cards').innerHTML=metricCards(record);$('engineering-results').innerHTML=engineering(record);$('coil-diagram').innerHTML=coilDiagram(r.harmonics);$('harmonic-chart').innerHTML=harmonicChart(r.harmonics);$('harmonic-table').innerHTML=table(['次数','KDP','FV / %'],r.harmonics.map(h=>[h.order,num(h.winding_factor,6),num(h.relative_mmf_percent,6)]));$('coil-table').innerHTML=table(['组','匝数','节距 / 槽','TY / cm','R / cm','端角 / rad','H / cm'],r.coils.map(c=>[c.index,record.parameters['NDXP('+c.index+')']??'—',record.parameters['YDXP('+c.index+')']??'—',c.span_cm,c.radius_cm,c.end_angle_rad,c.height_cm]));const lossKeys=[['iron_loss_w','铁损','W'],['stator_copper_loss_w','定子铜损','W'],['rotor_copper_loss_w','转子铜损','W'],['mechanical_loss_w','机械损耗','W'],['stray_loss_w','杂散损耗','W'],['total_loss_w','总损耗','W'],['copper_mass_kg','铜重','kg'],['iron_mass_kg','铁重','kg'],['rotor_conductor_mass_kg','转子导体重','kg'],['mean_turn_length_mm','平均匝长','mm'],['slot_conductors','每槽导体数',''],['phase_conductors','每相导体数','']];$('losses').innerHTML=lossKeys.map(([key,label,unit])=>`<div><small>${label}</small>${num(r.details[key])} ${unit}</div>`).join('');}
+  function render(record){state.result=record;$('workbench-empty').hidden=true;if(window.SlotPicker)$('slot-result').replaceChildren(window.SlotPicker.summary(record.result.slots));const r=record.result,m=r.metrics;$('results').hidden=false;$('result-name').textContent=record.name;$('result-status').textContent=`${new Date(record.created_at).toLocaleString('zh-CN')} · 资源 ${r.resource_version} · 计算快照`;$('report-link').href='/tx/reports/'+encodeURIComponent(record.id);$('legacy-report-link').href='/tx/reports/'+encodeURIComponent(record.id)+'?layout=legacy';$('metric-cards').innerHTML=metricCards(record);$('engineering-results').innerHTML=engineering(record);$('coil-diagram').innerHTML=coilDiagram(r.harmonics);$('harmonic-chart').innerHTML=harmonicChart(r.harmonics);$('harmonic-table').innerHTML=table(['次数','KDP','FV / %'],r.harmonics.map(h=>[h.order,num(h.winding_factor,6),num(h.relative_mmf_percent,6)]));$('coil-table').innerHTML=table(['组','匝数','节距 / 槽','TY / cm','R / cm','端角 / rad','H / cm'],r.coils.map(c=>[c.index,record.parameters['NDXP('+c.index+')']??'—',record.parameters['YDXP('+c.index+')']??'—',c.span_cm,c.radius_cm,c.end_angle_rad,c.height_cm]));const lossKeys=[['iron_loss_w','铁损','W'],['stator_copper_loss_w','定子铜损','W'],['rotor_copper_loss_w','转子铜损','W'],['mechanical_loss_w','机械损耗','W'],['stray_loss_w','杂散损耗','W'],['total_loss_w','总损耗','W'],['copper_mass_kg','铜重','kg'],['iron_mass_kg','铁重','kg'],['rotor_conductor_mass_kg','转子导体重','kg'],['mean_turn_length_mm','平均匝长','mm'],['slot_conductors','每槽导体数',''],['phase_conductors','每相导体数','']];$('losses').innerHTML=lossKeys.map(([key,label,unit])=>`<div><small>${label}</small>${num(r.details[key])} ${unit}</div>`).join('');}
   function savedVersion(d){
     state.design=d.id; state.revision=d.revision; state.saved=d;
     const editable=DesignVersions.editable(d);
