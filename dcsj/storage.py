@@ -8,7 +8,7 @@ import sqlite3
 import threading
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 _migration_lock = threading.Lock()
 _initialized = set()
 
@@ -112,6 +112,24 @@ def _migrate(db, path):
                 "CREATE TABLE IF NOT EXISTS tx_calculations (id TEXT PRIMARY KEY, name TEXT NOT NULL, "
                 "parameters TEXT NOT NULL, result TEXT NOT NULL, created_at TEXT NOT NULL)",
                 "CREATE INDEX IF NOT EXISTS tx_calculations_created ON tx_calculations(created_at DESC)",
+                "CREATE TABLE IF NOT EXISTS calibration_contexts (id INTEGER PRIMARY KEY, "
+                "main_id TEXT UNIQUE REFERENCES calculations(id), tx_id TEXT UNIQUE REFERENCES tx_calculations(id), "
+                "CHECK ((main_id IS NULL) != (tx_id IS NULL)))",
+                "CREATE TABLE IF NOT EXISTS calibration_tests (id TEXT PRIMARY KEY, "
+                "context_id INTEGER NOT NULL REFERENCES calibration_contexts(id), "
+                "document TEXT NOT NULL, author_id TEXT NOT NULL REFERENCES auth_users(id), created_at TEXT NOT NULL, "
+                "submission_hash TEXT NOT NULL, UNIQUE(context_id,author_id,submission_hash))",
+                "CREATE TABLE IF NOT EXISTS calibration_profiles (id TEXT PRIMARY KEY, "
+                "context_id INTEGER NOT NULL REFERENCES calibration_contexts(id), "
+                "document TEXT NOT NULL, author_id TEXT NOT NULL REFERENCES auth_users(id), created_at TEXT NOT NULL, "
+                "submission_hash TEXT NOT NULL, UNIQUE(context_id,author_id,submission_hash))",
+                "CREATE INDEX IF NOT EXISTS calibration_profiles_model ON calibration_profiles("
+                "json_extract(document,'$.conditions.model'))",
+                "CREATE TABLE IF NOT EXISTS calibration_applications (id TEXT PRIMARY KEY, "
+                "context_id INTEGER NOT NULL REFERENCES calibration_contexts(id), "
+                "profile_id TEXT NOT NULL REFERENCES calibration_profiles(id), "
+                "document TEXT NOT NULL, author_id TEXT NOT NULL REFERENCES auth_users(id), created_at TEXT NOT NULL, "
+                "UNIQUE(context_id,profile_id))",
             ]:
                 db.execute(statement)
             for table, column, declaration in [('projects', 'lineage', "TEXT NOT NULL DEFAULT '{}'"),

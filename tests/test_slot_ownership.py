@@ -98,4 +98,4 @@ def test_schema_11_migration_keeps_unsigned_records_and_immutable_revision_conte
         assert row['owner_id'] is None and row['author']=='' and row['revision']==1
         old=db.execute("SELECT document,author FROM library_revisions WHERE entry_id='legacy'").fetchone()
         assert old['document']=='{"side":"stator"}' and old['author']==''
-        assert db.execute('PRAGMA user_version').fetchone()[0]==12
+        assert db.execute('PRAGMA user_version').fetchone()[0]==storage.SCHEMA_VERSION

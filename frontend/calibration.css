@@ -1,0 +1,87 @@
+dialog.cal-dialog {
+  box-sizing: border-box;
+  width: min(720px, calc(100% - 24px));
+  max-height: 88vh;
+  margin: auto;
+  padding: 18px 22px;
+  overflow: auto;
+  background: #fff;
+  color: #233d39;
+  border: 1px solid #cad8d5;
+  border-radius: 12px;
+  box-shadow: 0 18px 65px #17343030;
+  font: inherit;
+  font-size: 13px;
+}
+.cal-dialog[open] {display:flex; flex-direction:column; overflow:hidden}
+.cal-dialog::backdrop {background: #16363066}
+.cal-dialog header, .cal-dialog .cal-nav {display: flex; align-items: center; gap: 6px}
+.cal-dialog header {justify-content: space-between}
+.cal-dialog h2 {font-size: 20px; margin: 0}
+.cal-dialog h3 {font-size: 14px; margin: 18px 0 8px}
+.cal-dialog h4 {font-size: 13px; margin: 12px 0 5px}
+.cal-dialog p {margin: 5px 0 9px; color: #516866; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5}
+.cal-dialog button, .cal-dialog select, .cal-dialog input:not([type=checkbox]) {
+  box-sizing: border-box; min-width: 0; margin: 0; font: inherit;
+  border: 1px solid #c7d8d2; border-radius: 5px; background: white; color: inherit;
+  padding: 5px 8px; min-height: 30px;
+}
+.cal-dialog button {cursor: pointer}
+.cal-dialog button:disabled {opacity: .55; cursor: default}
+.cal-dialog .cal-primary {color: #fff; background: #24685b; border-color: #24685b}
+.cal-dialog fieldset {min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain; border:0; padding:0 2px 3px; margin:0}
+.cal-dialog [hidden], .cal-dialog .cal-status:empty {display: none}
+.cal-dialog .cal-status {color: #24685b; white-space: pre-line}
+.cal-dialog .cal-error {color: #a22e20}
+.cal-dialog .cal-ratings {padding: 7px 10px; background: #f3f7f5; border-radius: 4px; font-variant-numeric: tabular-nums}
+.cal-dialog .cal-nav {position:sticky; top:0; z-index:1; background:white; border-bottom: 1px solid #d4dfdb; margin-bottom: 12px}
+.cal-dialog input, .cal-dialog select, .cal-dialog summary {scroll-margin-top:42px}
+.cal-dialog .cal-nav button {border-radius: 0; border: 0; border-bottom: 2px solid transparent; padding: 6px 10px; color: #536662}
+.cal-dialog .cal-nav [aria-pressed=true] {border-color: #24685b; color: #195e51; font-weight: 600}
+.cal-dialog .cal-fields {display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px 12px}
+.cal-dialog .cal-field {display: grid; min-width: 0; gap: 3px; font-size: 12px}
+.cal-dialog .cal-field input, .cal-dialog .cal-field select {width: 100%}
+.cal-dialog .cal-choice {display: flex; align-items: flex-start; gap: 7px; margin: 9px 0; font-size: 12px; line-height: 1.5}
+.cal-dialog .cal-choice input {flex: none; width: 15px; height: 15px; margin: 2px 0 0; accent-color: #24685b}
+.cal-dialog .cal-table-wrap {overflow-x: auto; margin: 8px 0; max-width: 100%}
+.cal-dialog table {width: 100%; min-width: 0; border-collapse: collapse; table-layout: auto; font-size: 12px}
+.cal-dialog th, .cal-dialog td {padding: 4px 7px; border-bottom: 1px solid #dae4df; text-align: right; font-variant-numeric: tabular-nums; line-height: 1.4}
+.cal-dialog th {background: #f3f7f5; font-weight: 500; color: #47615a}
+.cal-dialog th:first-child, .cal-dialog td:first-child {text-align: left}
+.cal-dialog td input[type=number] {min-height: 26px; padding: 3px 6px; text-align: right; width: 95px; max-width: 100%}
+.cal-dialog input:disabled {background: #f2f3f2}
+.cal-dialog .cal-record {border-top: 1px solid #d6e3dd; padding: 7px 0; overflow-wrap: anywhere}
+.cal-dialog .cal-record summary {cursor: pointer; font-size: 13px}
+.cal-dialog .cal-empty {padding: 9px 0}
+@media (max-width: 480px) {
+  dialog.cal-dialog {width: calc(100% - 12px); padding: 12px; max-height: 94vh}
+  .cal-dialog th, .cal-dialog td {padding: 4px 3px}
+  .cal-dialog .cal-nav button {padding: 6px}
+}
+
+.cal-entry .cal-entry-grid table {table-layout: fixed}
+.cal-entry .cal-entry-grid th:nth-child(1) {width: 32%}
+.cal-entry .cal-entry-grid th:nth-child(2) {width: 17%}
+.cal-entry .cal-entry-grid th:nth-child(3) {width: 23%}
+.cal-entry .cal-entry-grid td input {width: 100%; font-variant-numeric: tabular-nums}
+.cal-entry .cal-entry-delta {color: #37554f; overflow-wrap: anywhere}
+.cal-entry .cal-entry-invalid {color: #a22e20}
+.cal-entry input[aria-invalid=true] {border-color: #ab4135; background: #fff8f7}
+.cal-entry .cal-entry-options {margin: 6px 0; font-size: 12px}
+.cal-entry .cal-entry-options summary {color: #46625b; cursor: pointer}
+.cal-entry .cal-entry-options[open] .cal-fields {margin: 6px 0}
+.cal-entry .cal-entry-actions {display: flex; gap: 7px; flex-wrap: wrap; align-items: center; justify-content: flex-end}
+.cal-entry .cal-entry-missing:empty {display: none}
+
+.cal-dialog .cal-fit-bar, .cal-dialog .cal-fit-actions {display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:8px 0}
+.cal-dialog .cal-fit-bar > :first-child {flex:1; margin:0}
+.cal-dialog .cal-fit-bar button {min-height:26px; padding:3px 8px}
+.cal-dialog .cal-fit-actions {align-items:end}
+.cal-dialog .cal-fit-actions label {flex:1 1 200px}
+.cal-dialog .cal-samples {max-height:12em; overflow:auto; border-block:1px solid #d6e3dd}
+.cal-dialog .cal-sample {align-items:center; margin:0; padding:5px 3px; cursor:pointer}
+.cal-dialog .cal-sample small {margin-left:8px; color:#516866}
+.cal-dialog .cal-sample span {overflow-wrap:anywhere}
+.cal-dialog .cal-verdict {white-space:nowrap}
+.cal-dialog .cal-improved {color:#18634c}
+.cal-dialog .cal-worsened {color:#9f321f}

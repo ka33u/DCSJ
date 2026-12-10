@@ -49,9 +49,13 @@ app.include_router(tx_router)
 from .slots_api import router as slots_router
 app.include_router(slots_router)
 app.include_router(auth.router)
+from .calibration_api import router as calibration_router
+from .calibration import CalibrationError
+app.include_router(calibration_router)
 
 
 @app.exception_handler(TXInputError)
+@app.exception_handler(CalibrationError)
 async def tx_input_error(request, error):
     return JSONResponse({'detail': str(error)}, status_code=422)
 
@@ -340,7 +344,8 @@ async def bounded_body(request: Request, call_next):
         request._body = b"".join(chunks)
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
-    if request.url.path in {"/", "/app.js", "/styles.css", "/tx", "/tx.js", "/tx.css"}:
+    if request.url.path in {"/", "/app.js", "/styles.css", "/tx", "/tx.js", "/tx.css",
+                            "/calibration.js", "/calibration.css"}:
         response.headers["Cache-Control"] = "no-cache"
     return response
 
@@ -801,6 +806,16 @@ def design_series_script():
 @app.get('/design-series.css', include_in_schema=False)
 def design_series_styles():
     return FileResponse(ROOT/'frontend/design-series.css', media_type='text/css')
+
+
+@app.get('/calibration.js', include_in_schema=False)
+def calibration_script():
+    return FileResponse(ROOT/'frontend/calibration.js', media_type='application/javascript')
+
+
+@app.get('/calibration.css', include_in_schema=False)
+def calibration_styles():
+    return FileResponse(ROOT/'frontend/calibration.css', media_type='text/css')
 
 
 @app.get('/series-picker.js', include_in_schema=False)

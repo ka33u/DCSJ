@@ -536,6 +536,7 @@
         selectCalculation({ id: result.calculation_id, name: result.name });
         navigate("comparisons");
       }));
+      actions.append(button("试验标定", "button button-small", () => window.Calibration.open("main", result.calculation_id, result.name)));
       container.append(actions);
     }
     const warningBox = warningsNode(warnings);
@@ -1254,7 +1255,8 @@
         row.append(label);
         [item.power_kw, item.efficiency, item.material_cost].forEach(value => row.append(el("td", "", fmt(value))));
         const actions = el("td");
-        actions.append(reportLink(item.id), button("打开快照", "text-button", () => openSnapshot(item.id)));
+        actions.append(reportLink(item.id), button("打开快照", "text-button", () => openSnapshot(item.id)),
+          button("试验标定", "text-button", () => window.Calibration.open("main", item.id, item.name)));
         row.append(actions); $("#calculation-table-body").append(row);
       });
       $("#calculations-feedback").textContent = data.total ? "" : "还没有计算记录。运行计算后，结果会自动保存到这里。";

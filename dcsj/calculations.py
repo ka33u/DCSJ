@@ -66,6 +66,8 @@ def archive(identity, archived=True):
 def _deletable(db, identity):
     if not db.execute('SELECT 1 FROM calculations WHERE id=?', (identity,)).fetchone():
         raise NotFoundError('计算记录不存在')
+    if db.execute('SELECT 1 FROM calibration_contexts WHERE main_id=?', (identity,)).fetchone():
+        raise ConflictError('计算记录已关联试验或标定，可归档但不能删除')
     if db.execute('SELECT 1 FROM optimization_candidates WHERE calculation_id=? LIMIT 1', (identity,)).fetchone():
         raise ConflictError('计算记录被寻优任务引用，可归档但不能删除')
     if db.execute("SELECT 1 FROM calculations WHERE id=? AND json_extract(result,'$.provenance.optimization_job_id') IS NOT NULL",

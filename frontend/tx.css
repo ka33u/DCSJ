@@ -123,3 +123,9 @@
 @container tx-result (min-width:900px){#results .metric-cards{grid-template-columns:repeat(6,minmax(0,1fr))}#results .engineering-grid{grid-template-columns:1.2fr 1fr 1fr}#results .flux-panel{grid-column:auto}#results .flux-panel .engineering-values{grid-template-columns:1fr}}
 @container tx-result (max-width:450px){#results .engineering-grid{grid-template-columns:1fr}#results .engineering-values{grid-template-columns:repeat(2,minmax(0,1fr))}#results .engineering-values>div{display:block}#results .flux-panel .engineering-values{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container tx-result (max-width:400px){#results .metric-cards{grid-template-columns:repeat(2,minmax(0,1fr))}#results .slot-summary{grid-template-columns:1fr}}
+
+@media (max-width: 680px) {
+  #records-list .record {flex-wrap:wrap; gap:5px}
+  #records-list .record > span {flex:1 0 100%; min-width:0; overflow-wrap:anywhere}
+  #records-list .record :is(button,a) {padding:5px 8px}
+}

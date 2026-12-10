@@ -188,6 +188,7 @@ async function app(t, route, extraFields = [], configure = () => {}) {
   configure(w);
   w.eval(readFileSync(resolve(root,'frontend/auth.js'),'utf8'));
   w.eval(readFileSync(resolve(root,'frontend/design-versions.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/series-picker.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/design-series.js'),'utf8'));
+  w.eval(readFileSync(resolve(root,'frontend/calibration.js'),'utf8'));
   w.eval(script);
   await until(() => doc.querySelector('#connection-text').textContent === '服务已连接', 'App boot completed');
   await settle();
@@ -743,7 +744,7 @@ async function txApp(t, route = () => undefined, {loadExample=true}={}) {
     }
     assert.notEqual(data,undefined,request.path);return {ok:true,json:async()=>data};
   };
-  t.after(()=>{w.close();assert.deepEqual(errors,[]);});w.eval(readFileSync(resolve(root,'frontend/auth.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/design-versions.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/series-picker.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/design-series.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/slot-picker.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/tx.js'),'utf8'));
+  t.after(()=>{w.close();assert.deepEqual(errors,[]);});w.eval(readFileSync(resolve(root,'frontend/auth.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/design-versions.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/series-picker.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/design-series.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/slot-picker.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/calibration.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/tx.js'),'utf8'));
   await until(()=>!doc.querySelector('#load-example').disabled,'TX starts');
   if(loadExample){doc.querySelector('#load-example').click();await until(()=>doc.querySelector('#design-title').textContent===p.TYP&&!doc.querySelector('#calculate').disabled,'TX example loaded');}
   return {w,doc,calls,p,result};
@@ -2184,4 +2185,207 @@ test('compact categorized inputs retain units, tooltip metadata and validation',
   editParameter(ui,'f',0);
   ui.doc.querySelector('#parameter-form').dispatchEvent(new ui.w.Event('submit',{cancelable:true}));await settle();
   assert.equal(calculated,false);assert.match(ui.doc.querySelector('#validation-errors').textContent,/不得小于 1/);
+});
+
+const calEfficiency = {key:'efficiency_pct', label:'效率', unit:'%', delta_unit:'百分点'};
+const calFactor = {key:'power_factor', label:'功率因数', unit:'—', delta_unit:'—'};
+function typeTrialValue(w, input, value) {
+  input.value = value;
+  input.dispatchEvent(new w.Event('input', {bubbles:true}));
+}
+function calTableRows(element) {
+  return [...element.querySelectorAll('tbody tr')].map(row => [...row.cells].map(cell => cell.textContent));
+}
+function calWorkspace(id) {
+  return {calculation_id:id, conditions:{model:'合成型号', line_voltage_v:380, power_kw:3, frequency_hz:50, poles:4},
+    metrics:[calEfficiency], predicted:{efficiency_pct:88}, tests:[], profiles:[], applications:[]};
+}
+
+test('main historical snapshot records a measured trial, fits selected specimens and reviews the application', async t => {
+  const state = calWorkspace('a'), prefix = '/calibration/main/calculations/a';
+  let attempts = 0, interruptRead = true;
+  const ui = await app(t, (path, req) => {
+    if (path === '/calculations') return records();
+    if (path === '/calculations/a') return snapshot('a');
+    if (path === prefix) {
+      if (state.tests.length && interruptRead) {
+        interruptRead = false;
+        throw new Error('保存完成后连接中断');
+      }
+      return state;
+    }
+    if (path === prefix+'/tests') {
+      const data = req.body;
+      assert.deepEqual(data.measured, {efficiency_pct:89.5});
+      assert.equal(data.rated_conditions_confirmed, true);
+      assert.equal(data.sample, '样机A');
+      if (++attempts === 1) throw new Error('试验暂未保存');
+      const test = {...data, id:'test-a', author:'张工', rows:[{...calEfficiency, measured:89.5, predicted:88, delta:1.5}]};
+      state.tests.push(test); return test;
+    }
+    if (path === prefix+'/profiles') {
+      assert.deepEqual(req.body, {name:'工装A', test_ids:['test-a']});
+      const profile = {...req.body, calculation_id:'a', id:'profile-a', author:'张工', coefficients:{efficiency_pct:{offset:1.5,count:1}},
+        preview_rows:[{...calEfficiency, predicted:88, corrected:89.5, offset:1.5, count:1, status:'ok'}]};
+      state.profiles.push(profile); return profile;
+    }
+    if (path === prefix+'/applications') {
+      assert.deepEqual(req.body, {profile_id:'profile-a'});
+      const rows = [{...calEfficiency, predicted:88, corrected:89.5, offset:1.5, count:1, status:'ok'}];
+      const application = {...req.body, profile_name:'工装A', id:'application-a', source_calculation_id:'a', author:'张工', rows,
+        checks:[{...state.tests[0], training:true, rows:state.tests[0].rows.map(r=>({...r,corrected_delta:0}))}], test_ids:['test-a'], fitted_to_target:true};
+      state.applications.push(application); return application;
+    }
+  });
+  ui.nav('comparisons'); await settle(); ui.find('#calculation-table-body button','打开快照').click(); await settle();
+  const original = ui.doc.querySelector('.metric-card').textContent;
+  ui.find('#result-content button','试验标定').click(); await settle();
+  const dialog = ui.doc.querySelector('#calibration-dialog');
+  const click = text => ui.find('#calibration-dialog button', text).click();
+  const input = name => dialog.querySelector('[name="'+name+'"]');
+  typeTrialValue(ui.w, input('sample'), '样机A');
+  typeTrialValue(ui.w, input('efficiency_pct'), '101');
+  assert.equal(input('efficiency_pct').getAttribute('aria-invalid'), 'true');
+  assert.match(dialog.querySelector('[data-delta-for=efficiency_pct]').textContent, /100%/);
+  typeTrialValue(ui.w, input('efficiency_pct'), '89.5');
+  assert.equal(dialog.querySelector('[data-delta-for=efficiency_pct]').textContent, '+1.5 个百分点');
+  dialog.querySelector('[data-page=profiles]').click(); dialog.querySelector('[data-page=tests]').click();
+  assert.equal(input('efficiency_pct').value, '89.5', 'switching panes retains measurements');
+  click('保存试验数据'); await settle();
+  assert.equal(state.tests.length, 0, 'the test conditions must be explicitly confirmed');
+  input('rated_conditions_confirmed').click();
+  click('保存并生成标定'); await settle();
+  assert.match(dialog.querySelector('.cal-status').textContent, /试验暂未保存/);
+  assert.equal(input('efficiency_pct').value, '89.5');
+  assert.equal(input('sample').value, '样机A');
+  assert.equal(input('rated_conditions_confirmed').checked, true);
+  click('保存并生成标定'); await settle();
+  assert.match(dialog.querySelector('.cal-status').textContent, /保存完成后连接中断/);
+  click('重新读取'); await settle();
+  assert.equal(attempts,2,'A refresh failure after a successful write retries only the read');
+  assert.equal(dialog.querySelector('[data-page=profiles]').getAttribute('aria-pressed'), 'true');
+  assert.equal(input('test_id').checked,true,'Only the successfully saved specimen is selected');
+  dialog.querySelector('[data-page=tests]').click();
+  typeTrialValue(ui.w,input('sample'),'第二台待测');
+  dialog.querySelector('[data-page=profiles]').click();
+  typeTrialValue(ui.w,input('name'),'工装A');
+  click('生成标定方案'); await settle();
+  assert.equal(dialog.querySelector('[data-page=apply]').getAttribute('aria-pressed'),'true');
+  assert.equal(input('profile_id').value, 'profile-a');
+  assert.deepEqual(calTableRows(dialog.querySelector('.cal-target-preview')),[['效率 / %','88','+1.5 百分点','89.5','1']]);
+  click('应用到当前快照'); await settle();
+  assert.match(dialog.textContent,/参与拟合/); assert.match(dialog.textContent,/标定后误差/);
+  assert.equal(dialog.querySelectorAll('.cal-verdict').length,0,'Fitted data cannot prove improvement on a retest');
+  dialog.querySelector('[data-page=tests]').click();
+  assert.equal(input('sample').value,'第二台待测','Saving a profile and application must not discard a separate measurement draft');
+  assert.equal(ui.doc.querySelector('.metric-card').textContent, original);
+});
+
+test('calibration selection weights each measured metric and protects unfinished drafts', async t => {
+  const state = calWorkspace('weights');
+  state.metrics.push(calFactor); state.predicted.power_factor = .84;
+  state.tests = [
+    {id:'first',sample:'样机甲',tested_on:'2020-01-02',author:'张工',rows:[
+      {...calEfficiency, predicted:88, measured:89, delta:1},
+      {...calFactor, predicted:.84, measured:.78, delta:-.06}]},
+    {id:'second',sample:'样机乙',tested_on:'2020-01-03',author:'李工',rows:[
+      {...calEfficiency, predicted:88, measured:85, delta:-3}]},
+  ];
+  const ui = await app(t, path => path === '/calibration/main/calculations/weights' ? state : undefined);
+  let approvals = 0, discard = false;
+  ui.w.confirm = () => { approvals++; return discard; };
+  ui.w.Calibration.open('main','weights','合成设计'); await settle();
+  const dialog = ui.doc.querySelector('#calibration-dialog');
+  const click = label => ui.find('#calibration-dialog button',label).click();
+  const tab = page => dialog.querySelector('[data-page="'+page+'"]').click();
+  tab('profiles'); click('全选');
+  assert.deepEqual(calTableRows(dialog.querySelector('.cal-fit-preview')),
+    [['效率 / %','88','-1 百分点','2'],['功率因数','0.84','-0.06','1']]);
+  click('清空选择'); assert.equal(dialog.querySelectorAll('[name=test_id]:checked').length,0);
+  dialog.querySelector('[name=test_id][value=second]').click();
+  assert.deepEqual(calTableRows(dialog.querySelector('.cal-fit-preview')),[['效率 / %','88','-3 百分点','1']]);
+  tab('tests');
+  const measured = dialog.querySelector('[name=efficiency_pct]');
+  typeTrialValue(ui.w,measured,'86.5');
+  measured.focus(); measured.dispatchEvent(new ui.w.KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));
+  assert.equal(ui.doc.activeElement.name,'power_factor');
+  assert.equal(dialog.querySelector('[data-delta-for=efficiency_pct]').textContent,'-1.5 个百分点');
+  tab('profiles'); assert.equal(dialog.querySelector('[name=test_id][value=second]').checked,true);
+  tab('tests'); assert.equal(measured.value,'86.5'); assert.equal(approvals,0);
+  click('关闭'); assert.ok(dialog.open); assert.equal(approvals,1);
+  const esc = new ui.w.Event('cancel',{cancelable:true}); dialog.dispatchEvent(esc);
+  assert.ok(esc.defaultPrevented); assert.equal(approvals,2); assert.ok(dialog.open);
+  assert.equal(measured.value,'86.5');
+  discard = true; click('关闭'); assert.equal(approvals,3); assert.equal(dialog.isConnected,false);
+  assert.equal(ui.calls.filter(r => r.method==='POST').length,0);
+});
+
+test('TX history opens the stored snapshot for retests even when some target predictions are absent', async t => {
+  const id = 'history-tx', state = calWorkspace(id);
+  const absent = {key:'speed_rpm', label:'额定转速', unit:'r/min', delta_unit:'r/min'};
+  state.applications = [{id:'application-tx', profile_id:'source', profile_name:'源标定', source_calculation_id:'source-run',
+    test_ids:['old-test'], author:'试验员', fitted_to_target:false,
+    rows:[{...absent, predicted:null, corrected:null, status:'missing_prediction', offset:1, count:1},
+      {...calEfficiency, predicted:88, corrected:89.5, status:'ok', offset:1.5,count:1}],
+    checks:[
+      {sample:'新样机', tested_on:'2020-01-02', training:false, rows:[
+        {...calEfficiency, measured:89.2, predicted:88, corrected:89.5, delta:1.2, corrected_delta:-.3}]},
+      {sample:'二次复测', tested_on:'2020-01-03', training:false, rows:[
+        {...calEfficiency, measured:87.5, predicted:88, corrected:89.5, delta:-.5, corrected_delta:-2}]},
+    ]}];
+  const prefix = '/api/v1/calibration/tx/calculations/'+id;
+  let reads = 0;
+  const ui = await txApp(t,(req,{p,result}) => {
+    if (req.path === '/calculations') return {items:[{id,name:'历史 TX',created_at:created}]};
+    if (req.path === '/calculations/'+id) return {id,name:'历史 TX',parameters:p,result,created_at:created};
+    if (req.path === prefix) {
+      if (++reads === 1) throw new Error('读取中断');
+      return state;
+    }
+  });
+  ui.doc.querySelector('#history-open').click(); await settle();
+  [...ui.doc.querySelectorAll('#records-list button')].find(b=>b.textContent==='查看快照').click(); await settle();
+  ui.doc.querySelector('#tx-calibration-open').click(); await settle();
+  const dialog = ui.doc.querySelector('#calibration-dialog'), button = text => [...dialog.querySelectorAll('button')].find(b=>b.textContent===text);
+  assert.match(dialog.textContent,/读取中断/); button('重新读取').click(); await settle();
+  assert.equal(dialog.querySelector('[data-page=apply]').getAttribute('aria-pressed'),'true');
+  assert.match(dialog.textContent,/缺少预测值/);
+  assert.match(dialog.textContent,/新样机 · 2020-01-02 · 复测试验/);
+  const verdicts = [...dialog.querySelectorAll('.cal-verdict')];
+  assert.deepEqual(verdicts.map(v=>v.textContent),['改善','变差']);
+  assert.deepEqual([...verdicts[1].closest('tr').cells].map(cell=>cell.textContent), ['效率 / %','87.5','-0.5','-2','变差']);
+  button('录入复测').click(); assert.equal(dialog.querySelector('[data-page=tests]').getAttribute('aria-pressed'),'true');
+  assert.ok(button('保存并查看复核'));
+});
+
+test('trial spreadsheet paste starts at the focused metric and rejects the entire invalid batch', async t => {
+  const state = calWorkspace('paste');
+  state.metrics.push(calFactor,
+    {key:'speed_rpm',label:'额定转速',unit:'r/min',delta_unit:'r/min'},
+    {key:'starting_current_ratio',label:'起动电流倍数',unit:'倍',delta_unit:'倍'});
+  Object.assign(state.predicted, {power_factor:.84,speed_rpm:1450,starting_current_ratio:7});
+  const ui = await app(t, path => path === '/calibration/main/calculations/paste' ? state : undefined);
+  ui.w.Calibration.open('main','paste','合成设计'); await settle();
+  const dialog = ui.doc.querySelector('#calibration-dialog');
+  const input = name => dialog.querySelector(`input[name="${name}"]`);
+  const values = () => state.metrics.map(m => input(m.key).value);
+  function paste(name, cells) {
+    const field = input(name); field.focus();
+    const event = new ui.w.Event('paste', {bubbles:true,cancelable:true});
+    Object.defineProperty(event, 'clipboardData', {value:{getData: () => cells}});
+    field.dispatchEvent(event);
+    assert.ok(event.defaultPrevented,'The browser must not paste the entire clipboard into a single numeric field');
+  }
+  typeTrialValue(ui.w,input('efficiency_pct'),'89.7');
+  paste('power_factor','0.83\t1475\t7.1');
+  assert.deepEqual(values(),['89.7','0.83','1475','7.1']);
+  assert.match(dialog.querySelector('[data-delta-for=speed_rpm]').textContent,/\+25 r\/min/);
+  paste('efficiency_pct','89.5%\r\n\r\n1460 r/min\r\n6.8 倍\r\n');
+  assert.deepEqual(values(),['89.5','0.83','1460','6.8'],'An empty spreadsheet cell retains the previous field value');
+  paste('power_factor','0.86\n1510\n6.8');
+  assert.deepEqual(values(),['89.5','0.83','1460','6.8'],'Over-synchronous speed rejects the PF and current values as well');
+  assert.ok(dialog.querySelector('.cal-entry-missing').textContent);
+  paste('efficiency_pct','90%\t82%');
+  assert.deepEqual(values(),['89.5','0.83','1460','6.8'],'Percent is only valid on efficiency and must not leak into power factor');
+  assert.equal(ui.calls.filter(r => r.method==='POST').length,0,'Pasting does not persist the measurements');
 });
