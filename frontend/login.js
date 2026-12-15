@@ -10,6 +10,7 @@
       const data=await response.json();
       if(!response.ok)throw new Error(typeof data.detail==='string'?data.detail:'请检查用户名和密码后重试');
       const next=new URL(new URLSearchParams(location.search).get('next')||'/',location.origin);
+      if(!next.hash && location.hash)next.hash=location.hash;
       location.replace(next.origin===location.origin&&next.pathname!=='/login'?next.pathname+next.search+next.hash:'/');
     }catch(e){error.textContent=e.message;error.hidden=false;button.disabled=false;button.textContent='登录工作台 →';}
   });

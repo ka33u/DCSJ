@@ -29,6 +29,18 @@ window.Calibration = (() => {
     return metric.label + (metric.unit && metric.unit !== '—' ? ' / ' + metric.unit : '');
   }
 
+  const groupNames = {performance:'性能试验', no_load:'空载试验', loss:'损耗试验'};
+
+  function metricGroups(metrics) {
+    return Object.entries(groupNames).map(([key, label]) => ({
+      key, label, metrics:metrics.filter(m => (m.group || 'performance') === key),
+    })).filter(g => g.metrics.length);
+  }
+
+  function canFit(row) {
+    return row.calibratable !== false && Number.isFinite(row.delta);
+  }
+
   function table(labels) {
     const wrap = element('div', null, 'cal-table-wrap');
     const grid = element('table'), head = grid.createTHead().insertRow(), body = grid.createTBody();
@@ -55,7 +67,9 @@ window.Calibration = (() => {
     return section;
   }
 
-  function trialMaximum(key, conditions) {
+  function trialMaximum(metric, conditions) {
+    if (Number.isFinite(metric.max)) return metric.max;
+    const key = metric.key;
     if (key === 'efficiency_pct') return 100;
     if (key === 'power_factor') return 1;
     if (key === 'speed_rpm' && conditions.poles > 0 && conditions.frequency_hz > 0) {
@@ -68,35 +82,40 @@ window.Calibration = (() => {
     const input = element('input'), delta = element('span', '—', 'cal-entry-delta');
     input.type = 'number'; input.step = 'any'; input.name = metric.key;
     input.inputMode = 'decimal';
-    input.min = '0'; input.disabled = !Number.isFinite(predicted);
-    const max = trialMaximum(metric.key, conditions);
+    input.min = '0';
+    const max = trialMaximum(metric, conditions);
     if (max !== null) input.max = String(max);
-    input.placeholder = input.disabled ? '无计算值' : ({efficiency_pct: '如 89.5', power_factor: '如 0.85'}[metric.key] || '选填');
+    input.placeholder = {efficiency_pct: '如 89.5', power_factor: '如 0.85'}[metric.key] || '选填';
     delta.dataset.deltaFor = metric.key;
     delta.id = 'cal-delta-' + metric.key;
     input.setAttribute('aria-label', '实测' + metricName(metric));
     input.setAttribute('aria-describedby', delta.id);
     function rangeError(value) {
       if (!Number.isFinite(value)) return '请输入有效数字';
-      if (value > 0 && (max === null || value <= max)) return '';
+      if ((metric.allow_zero ? value >= 0 : value > 0) && (max === null || value <= max)) return '';
       const unit = metric.unit === '%' ? '%' : (metric.unit && metric.unit !== '—' ? ' ' + metric.unit : '');
-      return max === null ? '须大于 0' : '须大于 0 且不超过 ' + number(max) + unit;
+      const minimum = metric.allow_zero ? '须大于等于 0' : '须大于 0';
+      return max === null ? minimum : minimum + ' 且不超过 ' + number(max) + unit;
     }
+    let baseline = predicted, derivedValue = null;
     function update() {
       const value = input.valueAsNumber;
       const error = input.validity.badInput ? '请输入有效数字' : (input.value === '' ? '' : rangeError(value));
       input.setCustomValidity(error);
       input.setAttribute('aria-invalid', String(Boolean(error)));
       delta.classList.toggle('cal-entry-invalid', Boolean(error));
-      if (error || input.value === '') delta.textContent = error || '—';
+      const measured = input.value !== '' ? value : derivedValue;
+      if (error || !Number.isFinite(measured) || !Number.isFinite(baseline)) delta.textContent = error || '—';
       else {
-        const diff = value - predicted;
+        const diff = measured - baseline;
         const unit = metric.delta_unit === '百分点' ? ' 个百分点' : (metric.delta_unit && metric.delta_unit !== '—' ? ' ' + metric.delta_unit : '');
         delta.textContent = (diff > 0 ? '+' : '') + number(diff) + unit;
       }
     }
     input.addEventListener('input', update);
-    return {input, delta, update, rangeError, metric};
+    return {input, delta, update, rangeError, metric,
+      setComparison(base, derived) { baseline = base; derivedValue = derived; update(); },
+    };
   }
 
   function pasteTrialMeasurements(text, entries) {
@@ -113,7 +132,6 @@ window.Calibration = (() => {
       let valueText = cell.trim().normalize('NFKC');
       if (!valueText) continue;
       const {input, metric, rangeError} = entries[i];
-      if (input.disabled) throw new Error(metric.label + '缺少计算值。');
       if (metric.unit && metric.unit !== '—' && valueText.endsWith(metric.unit)) {
         valueText = valueText.slice(0, -metric.unit.length).trimEnd();
       }
@@ -163,52 +181,128 @@ window.Calibration = (() => {
     extra.append(field('试验条件', conditions), field('报告号 / 备注', notes));
     optional.append(element('summary', '试验条件与备注（选填）'), extra);
 
-    const grid = table(['指标 / 单位', '原始计算', '实测值', '实测 − 计算']);
-    grid.wrap.classList.add('cal-entry-grid');
-    const entries = data.metrics.map(m => {
-      const entry = trialMeasurement(m, data.predicted[m.key], data.conditions);
-      grid.row([metricName(m), number(data.predicted[m.key]), entry.input, entry.delta]);
-      return entry;
-    });
     const confirm = element('input'); confirm.type = 'checkbox'; confirm.required = true;
     confirm.name = 'rated_conditions_confirmed';
     const acknowledgement = element('label', null, 'cal-choice');
-    acknowledgement.append(confirm, '已核对额定电源及试验工况。效率、功率因数和转速取额定输出点，起动和最大转矩项目填额定基准的倍数。');
+    acknowledgement.append(confirm, '已核对样机及本次试验工况。');
     const missing = element('p', '', 'cal-error cal-entry-missing');
     missing.setAttribute('aria-live', 'polite');
-    grid.wrap.addEventListener('input', () => { missing.textContent = ''; });
-    const pasteHint = element('p', '可从当前格粘贴 Excel 的一行或一列实测值，空白格保留原值。', 'cal-paste-hint');
-    grid.wrap.addEventListener('paste', event => {
-      const start = entries.findIndex(entry => entry.input === event.target);
-      if (start < 0 || !event.clipboardData) return;
-      event.preventDefault();
-      try {
-        pasteTrialMeasurements(event.clipboardData.getData('text/plain'), entries.slice(start));
-        missing.textContent = '';
-      } catch (error) {
-        missing.textContent = error.message;
-      }
-    });
-    const enabled = entries.filter(e => !e.input.disabled);
-    enabled.forEach(({input, update}, i) => {
-      input.addEventListener('keydown', event => {
-        if (event.key !== 'Enter' || event.isComposing) return;
-        event.preventDefault();
-        update();
-        if (!input.reportValidity()) return;
-        const next = event.shiftKey ? enabled[i-1]?.input || date : enabled[i+1]?.input || confirm;
-        next.focus();
-        if (next.type === 'number') next.select();
-      });
-    });
-
+    const pasteHint = element('p', '只填已测项目。同组内可从当前格粘贴一行或一列，空白格保留原值。', 'cal-paste-hint');
     const actions = element('div', null, 'cal-entry-actions');
+    const saveNote = element('span', '', 'cal-save-note');
+    saveNote.setAttribute('role','status');
     const submit = element('button', '保存试验数据');
     const advance = element('button', '', 'cal-primary');
     advance.dataset.trialNext = '';
     submit.type = advance.type = 'submit';
-    actions.append(submit, advance);
-    form.append(fields, grid.wrap, missing, pasteHint, optional, acknowledgement, actions);
+    actions.append(saveNote, submit, advance);
+    const entries = [], sections = element('div', null, 'cal-entry-groups');
+    const supplyRules = data.no_load_supply_match || {};
+    const supplyReference = [['no_load_line_voltage_v', 'line_voltage_v', '参考线电压', 'V'], ['no_load_frequency_hz', 'frequency_hz', '频率', 'Hz']]
+      .map(([key, condition, label, unit]) => {
+        const value = data.conditions[condition], tolerance = supplyRules[key]?.abs_tolerance;
+        if (!Number.isFinite(value) || value <= 0) return label + '缺失';
+        return label + ' ' + number(value) + ' ' + unit + (Number.isFinite(tolerance) ? '（±' + number(tolerance) + ' ' + unit + '）' : '');
+      }).join('，') + '。';
+    const hasSupply = [data.conditions.line_voltage_v, data.conditions.frequency_hz].every(value => Number.isFinite(value) && value > 0);
+    const hasNoLoadPrediction = data.metrics.some(metric => metric.group === 'no_load' && metric.calibratable !== false && Number.isFinite(data.predicted[metric.key]));
+    const nominalSupplyHelp = supplyReference + (hasNoLoadPrediction ? '超出范围的空载测点仅保存实测值。' : '该快照缺少可比的空载计算值，实测值可保存。');
+    const supplyNote = element('p', nominalSupplyHelp, 'cal-group-note');
+    supplyNote.setAttribute('aria-live','polite');
+    const averageNote = element('small', '三相平均', 'cal-derived-measurement');
+    averageNote.hidden = true;
+    for (const group of metricGroups(data.metrics)) {
+      const section = element('details', null, 'cal-metric-group'), summary = element('summary', group.label);
+      section.dataset.group = group.key;
+      section.open = entries.length === 0;
+      const count = element('small'), grid = table(['指标 / 单位', '原始计算', '实测值', '实测 − 计算']);
+      grid.wrap.classList.add('cal-entry-grid');
+      const members = group.metrics.map(m => {
+        const entry = trialMeasurement(m, data.predicted[m.key], data.conditions);
+        const baseline = element('span', number(data.predicted[m.key]));
+        let control = entry.input;
+        if (m.key === 'no_load_current_a') {
+          control = element('div');
+          control.append(entry.input, averageNote);
+          averageNote.id = 'cal-measured-phase-average';
+          entry.input.setAttribute('aria-describedby', entry.delta.id + ' ' + averageNote.id);
+        }
+        grid.row([metricName(m), baseline, control, entry.delta]);
+        entry.baselineLabel = baseline;
+        return entry;
+      });
+      entries.push(...members);
+      function updateCount() {
+        count.textContent = '已填 ' + members.filter(e => e.input.value !== '').length + ' / ' + members.length;
+      }
+      updateCount();
+      section.addEventListener('input', updateCount);
+      section.addEventListener('invalid', () => { section.open = true; }, true);
+      section.addEventListener('paste', event => {
+        const start = members.findIndex(e => e.input === event.target);
+        if (start < 0 || !event.clipboardData) return;
+        event.preventDefault();
+        try {
+          pasteTrialMeasurements(event.clipboardData.getData('text/plain'), members.slice(start));
+          missing.textContent = '';
+        } catch (error) { missing.textContent = error.message; }
+      });
+      summary.append(count);
+      section.append(summary);
+      if (group.key === 'no_load') {
+        section.append(supplyNote);
+      } else if (group.key === 'loss') {
+        section.append(element('p','按额定负载点填写各项损耗，单位 W。','cal-group-note'));
+      }
+      section.append(grid.wrap);
+      sections.append(section);
+    }
+    function updateAvailability() {
+      missing.textContent = '';
+      const offRating = hasSupply && Object.entries(supplyRules).some(([key, rule]) => {
+        const value = form.elements.namedItem(key)?.valueAsNumber;
+        const rated = data.conditions[rule.condition];
+        return Number.isFinite(value) && Number.isFinite(rated) && Math.abs(value-rated) > rule.abs_tolerance + 1e-10;
+      });
+      const supplyText = offRating && hasNoLoadPrediction ? '当前测点超出对比范围，空载数据仅记录实测。' + supplyReference : nominalSupplyHelp;
+      if (supplyNote.textContent !== supplyText) supplyNote.textContent = supplyText;
+      const phaseValues = [1,2,3].map(i => form.elements.namedItem('no_load_current_l'+i+'_a')?.valueAsNumber);
+      const currentInput = form.elements.namedItem('no_load_current_a');
+      let meanCurrent = null;
+      if (currentInput && currentInput.value === '' && !currentInput.validity.badInput &&
+          phaseValues.every(value => Number.isFinite(value) && value >= 0)) {
+        const mean = phaseValues.reduce((sum, value) => sum + value / 3, 0);
+        if (Number.isFinite(mean) && mean > 0) meanCurrent = mean;
+      }
+      if (currentInput) currentInput.placeholder = meanCurrent === null ? '选填' : number(meanCurrent);
+      averageNote.hidden = meanCurrent === null;
+      for (const entry of entries) {
+        if (entry.metric.group !== 'no_load') continue;
+        const base = offRating ? null : data.predicted[entry.metric.key];
+        entry.baselineLabel.textContent = number(base);
+        entry.setComparison(base, entry.metric.key === 'no_load_current_a' ? meanCurrent : null);
+      }
+      const filled = entries.filter(e => e.input.value !== '');
+      advance.disabled = filled.length > 0 && !entries.some(({metric, input}) =>
+        (input.value !== '' || (metric.key === 'no_load_current_a' && meanCurrent !== null)) &&
+        metric.calibratable !== false && Number.isFinite(data.predicted[metric.key]) && !(metric.group === 'no_load' && offRating));
+      const availability = advance.disabled ? '所填项目仅保存实测值。' : '';
+      if (saveNote.textContent !== availability) saveNote.textContent = availability;
+    }
+    sections.addEventListener('input', updateAvailability);
+    sections.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || event.isComposing) return;
+      const visible = entries.filter(e => e.input.closest('details').open);
+      const i = visible.findIndex(e => e.input === event.target);
+      if (i < 0) return;
+      event.preventDefault();
+      visible[i].update();
+      if (!visible[i].input.reportValidity()) return;
+      const next = event.shiftKey ? visible[i-1]?.input || date : visible[i+1]?.input || confirm;
+      next.focus();
+      if (next.type === 'number') next.select();
+    });
+    form.append(fields, sections, missing, pasteHint, optional, acknowledgement, actions);
     setTrialNext(form, data.applications.length > 0);
     form.addEventListener('submit', event => {
       event.preventDefault();
@@ -216,14 +310,14 @@ window.Calibration = (() => {
         sample.setCustomValidity('请填写样机编号'); sample.reportValidity(); return;
       }
       const measured = {};
-      for (const entry of enabled) {
+      for (const entry of entries) {
         entry.update();
         if (!entry.input.reportValidity()) return;
         if (entry.input.value !== '') measured[entry.input.name] = entry.input.valueAsNumber;
       }
       if (!Object.keys(measured).length) {
         missing.textContent = '请至少填写一项实测值。';
-        enabled[0]?.input.focus();
+        entries.find(e => e.input.closest('details').open)?.input.focus();
         return;
       }
       const view = event.submitter === advance ? advance.dataset.trialNext : 'tests';
@@ -235,14 +329,24 @@ window.Calibration = (() => {
     sample.addEventListener('input', () => sample.setCustomValidity(''));
     panel.append(form, element('h3', '本次计算的试验记录（' + data.tests.length + '）'));
     for (const test of data.tests) {
-      const content = element('div'), result = table(['指标 / 单位', '计算值', '实测值', '实测 − 计算']);
-      for (const row of test.rows) {
-        const m = row;
-        result.row([metricName(m), number(row.predicted), number(row.measured), number(row.delta) + (m.delta_unit === '百分点' ? ' 个百分点' : '')]);
+      const content = element('div');
+      for (const group of metricGroups(test.rows)) {
+        const result = table(['指标 / 单位', '计算值', '实测值', '实测 − 计算']);
+        const caption = result.wrap.querySelector('table').createCaption();
+        caption.textContent = group.label;
+        for (const row of group.metrics) {
+          const difference = Number.isFinite(row.delta) ? number(row.delta) + (row.delta_unit === '百分点' ? ' 个百分点' : '') : '—';
+          const measured = number(row.measured) + (row.measurement_source === 'phase_average' ? '（三相平均）' : '');
+          result.row([metricName(row), number(row.predicted), measured, difference]);
+        }
+        content.append(result.wrap);
+        if (group.metrics.some(row => row.comparison_status === 'off_rating')) {
+          content.append(element('p','该测点超出对比范围，空载数据仅记录实测。' + supplyReference));
+        }
       }
-      content.append(result.wrap);
       if (test.conditions || test.notes) content.append(element('p', [test.conditions,test.notes].filter(Boolean).join(' · ')));
       const entry = details([test.sample, test.tested_on, test.author].join(' · '), content);
+      entry.dataset.testId = test.id;
       entry.open = test === data.tests[0];
       panel.append(entry);
     }
@@ -258,7 +362,7 @@ window.Calibration = (() => {
     const values = new Map();
     for (const trial of trials) {
       for (const row of trial.rows) {
-        if (!Number.isFinite(row.delta)) continue;
+        if (!canFit(row)) continue;
         if (!values.has(row.key)) values.set(row.key, {metric:row, differences:[]});
         values.get(row.key).differences.push(row.delta);
       }
@@ -274,8 +378,9 @@ window.Calibration = (() => {
 
   function profilePanel(data, save, preferredTest, go) {
     const panel = element('div', null, 'cal-fit-panel');
-    if (!data.tests.length) {
-      panel.append(element('p', '当前计算还没有试验记录。', 'cal-empty'));
+    const eligible = data.tests.filter(test => test.rows.some(canFit));
+    if (!eligible.length) {
+      panel.append(element('p', data.tests.length ? '已有试验仅含实测记录。生成标定方案需要至少一项同工况、有计算值的实测指标。' : '当前计算还没有试验记录。', 'cal-empty'));
       if (go) panel.append(button('录入试验', () => go('tests')));
       return panel;
     }
@@ -283,12 +388,12 @@ window.Calibration = (() => {
     name.name = 'name'; name.maxLength = 120;
     const count = element('strong'), preview = element('div', null, 'cal-fit-preview');
     count.setAttribute('role','status');
-    const items = data.tests.map(test => {
+    const items = eligible.map(test => {
       const input = element('input'); input.type = 'checkbox'; input.value = test.id; input.name = 'test_id';
       input.checked = test.id === preferredTest;
       const label = element('label', null, 'cal-choice cal-sample');
       const spec = element('span', test.sample);
-      spec.append(element('small', [test.tested_on, test.author, test.rows.map(row => row.label).join('、')].filter(Boolean).join(' · ')));
+      spec.append(element('small', [test.tested_on, test.author, test.rows.filter(canFit).map(row => row.label).join('、')].filter(Boolean).join(' · ')));
       label.append(input, spec);
       const values = test.rows.map(row => row.label + ' ' + number(row.measured) + (row.unit !== '—' ? ' ' + row.unit : ''));
       label.title = [test.conditions, test.notes, ...values].filter(Boolean).join(' · ');
@@ -311,6 +416,7 @@ window.Calibration = (() => {
     });
     function update() {
       const trials = chosen();
+      submit.disabled = !trials.length;
       for (const {input} of items) input.disabled = !input.checked && trials.length >= limit;
       selectAll.disabled = items.every(({input}, index) => input.checked === (index < limit));
       clear.disabled = !trials.length;
@@ -324,7 +430,11 @@ window.Calibration = (() => {
     const submit = element('button', '生成标定方案', 'cal-primary'); submit.type = 'submit';
     const footer = element('div', null, 'cal-fit-actions');
     footer.append(field('方案名称（可改）', name), submit);
-    form.append(bar, list, element('h3','标定预览'), preview,
+    form.append(bar, list);
+    if (data.tests.length > eligible.length) {
+      form.append(element('p', '另有 ' + (data.tests.length - eligible.length) + ' 条仅含实测值的试验，可在「试验数据」查看。'));
+    }
+    form.append(element('h3','标定预览'), preview,
       element('p','修正量取各项“实测 − 原始计算”的平均值。'), footer);
     form.addEventListener('submit', event => {
       event.preventDefault();
@@ -395,6 +505,7 @@ window.Calibration = (() => {
     if (application.checks.length) content.append(element('p', '误差 = 实测 − 预测，效率误差用百分点。改善与变差按绝对误差比较。'));
     const section = details([application.profile_name, application.author, application.fitted_to_target ? '来源计算' : '跨快照应用'].join(' · '), content);
     section.dataset.profileId = application.profile_id;
+    section.dataset.applicationId = application.id;
     section.open = application === data.applications[0];
     return section;
   }
@@ -483,7 +594,7 @@ window.Calibration = (() => {
       [input.name, input.type === 'checkbox' ? input.checked : input.value, input.validity.badInput]);
   }
 
-  function open(module, id, designName) {
+  function open(module, id, designName, options = {}) {
     if (!id || document.querySelector('#calibration-dialog')) return;
     const path = '/api/v1/calibration/' + encodeURIComponent(module) + '/calculations/' + encodeURIComponent(id);
     const dialog = element('dialog', null, 'cal-dialog'), header = element('header'), title = element('h2', '试验标定');
@@ -501,7 +612,8 @@ window.Calibration = (() => {
     dialog.append(header, caption, status, retry, controls);
     document.body.append(dialog);
 
-    let saving = false, loading = false, nextView, savedAction = '', savedMessage = '', savedId;
+    let saving = false, loading = false, lastSavedKind, savedAction = '', savedMessage = '', savedId;
+    let target = options, nextView = ['tests', 'profiles', 'apply'].includes(options.view) ? options.view : undefined;
     const forms = new Map(), baseline = new Map();
 
     function dirty(key) {
@@ -520,6 +632,7 @@ window.Calibration = (() => {
     dialog.addEventListener('close', () => {
       window.removeEventListener('beforeunload', beforeUnload);
       dialog.remove();
+      if (lastSavedKind) options.onSaved?.(lastSavedKind);
     });
     function message(text, error = false) {
       status.textContent = text;
@@ -532,6 +645,7 @@ window.Calibration = (() => {
         const draft = payload();
         message('正在保存…');
         const saved = await request(path + suffix, draft);
+        lastSavedKind = suffix.slice(1);
         nextView = view; savedAction = suffix; savedId = saved.id; savedMessage = success;
         await load();
       } catch (e) { message(e.message, true); }
@@ -554,10 +668,16 @@ window.Calibration = (() => {
         setTrialNext(previous, data.applications.length > 0);
         freshTrial.replaceWith(previous);
       } else {
+        const previousForm = forms.get('tests');
+        if (freshTrial && previousForm) {
+          const expanded = new Set(Array.from(previousForm.querySelectorAll('details[data-group][open]'), group => group.dataset.group));
+          for (const group of freshTrial.querySelectorAll('details[data-group]')) group.open = expanded.has(group.dataset.group);
+        }
         forms.set('tests', freshTrial);
         baseline.set('tests', JSON.stringify(formState(freshTrial)));
       }
-      const newTrialId = savedAction === '/tests' && nextView === 'profiles' ? savedId : undefined;
+      const newTrialId = savedAction === '/tests' && nextView === 'profiles' ? savedId :
+        (target?.view === 'profiles' ? target.testId : undefined);
       const fit = profilePanel(data, save, newTrialId, activate);
       const fitForm = fit.querySelector('form');
       const fitBaseline = JSON.stringify(formState(fitForm));
@@ -574,6 +694,7 @@ window.Calibration = (() => {
 
       const preferredProfile = savedAction === '/profiles' ? savedId :
         (savedAction === '/applications' ? data.applications.find(a => a.id === savedId)?.profile_id :
+         target?.profileId || data.applications.find(a => a.id === target?.applicationId)?.profile_id ||
          body.querySelector('[name=profile_id]')?.value);
       const pages = [
         ['tests', '试验数据', trial],
@@ -597,6 +718,29 @@ window.Calibration = (() => {
       const available = data.profiles.some(p => !p.preview_rows || p.preview_rows.some(row => Number.isFinite(row.corrected)));
       activate(nextView || (used || (!data.tests.length && available) ? 'apply' : 'tests'), false);
     }
+    function focusTarget() {
+      if (target?.applicationId || (target?.testId && nextView === 'tests')) {
+        const field = target.applicationId ? 'applicationId' : 'testId';
+        const records = Array.from(body.querySelectorAll('details')).filter(record => record.dataset[field]);
+        const selected = records.find(record => record.dataset[field] === target[field]);
+        for (const record of records) record.open = record === selected;
+        if (!selected) { message('此计算快照中找不到所选记录。', true); return; }
+        selected.querySelector('summary').focus();
+        selected.scrollIntoView?.({block:'nearest'});
+        return;
+      }
+      let field;
+      if (nextView === 'apply' && target?.profileId) {
+        field = body.querySelector('[name=profile_id]');
+        if (field?.value !== target.profileId) { message('此计算快照没有可用的所选方案。', true); return; }
+      } else if (nextView === 'profiles' && target?.testId) {
+        field = body.querySelector('[name=test_id]:checked');
+        if (!field) { message('所选试验没有可用于标定的实测指标。'); return; }
+      } else {
+        field = body.querySelector(nextView === 'tests' ? '[name=sample]' : '[data-page][aria-pressed=true]');
+      }
+      field?.focus({preventScroll:!target?.testId && !target?.profileId});
+    }
     async function load() {
       if (loading) return;
       loading = true; retry.hidden = true; controls.hidden = true;
@@ -610,9 +754,9 @@ window.Calibration = (() => {
         controls.hidden = controls.disabled = false;
         if (nextView) {
           controls.scrollTop = 0;
-          const first = body.querySelector(nextView === 'tests' ? '[name=sample]' : '[data-page][aria-pressed=true]');
-          first?.focus({preventScroll:true});
+          focusTarget();
         }
+        target = null;
       } catch (e) {
         if (!dialog.isConnected) return;
         message([savedMessage, '读取标定记录失败。', e.message].filter(Boolean).join(' '), true);

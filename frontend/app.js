@@ -48,7 +48,8 @@
     quickTemplate: null, quickPreview: null,
     slotBindings: {},
   };
-  const viewNames = { workbench: "设计工作台", catalog: "电机型号库", materials: "材料与磁化曲线", projects: "我的设计", about: "分析与实现状态", comparisons: "方案对比", modeling: "快速建模", optimization: "自动寻优" };
+  let calibrationDirectory;
+  const viewNames = { calibration: "试验与标定", workbench: "设计工作台", catalog: "电机型号库", materials: "材料与磁化曲线", projects: "我的设计", about: "分析与实现状态", comparisons: "方案对比", modeling: "快速建模", optimization: "自动寻优" };
   const colors = ["#3a8d70", "#668fc0", "#d59b55", "#a37bad", "#6aa9ad", "#bd7771"];
   let toastTimer;
   let modelRequest = 0;
@@ -139,12 +140,18 @@
       else item.removeAttribute("aria-current");
     });
     $("#breadcrumb-current").textContent = viewNames[view];
-    document.title = `${viewNames[view]} · DCSJ`;
-    if (updateHash && location.hash !== `#${view}`) history.replaceState(null, "", `#${view}`);
+    document.title = `${viewNames[view]} · 常规电机 · DCSJ`;
+    if (updateHash && (location.hash || view !== "workbench") && location.hash !== `#${view}`) {
+      history.pushState(null, "", `#${view}`);
+    }
     if (view === "catalog" && !state.catalog.loaded) loadCatalog();
     if (view === "materials" && !state.materialsLoaded) loadMaterials();
     if (view === "projects") loadProjects();
     if (view === "resources") { loadResources(); loadLibrary(); }
+    if (view === "calibration") {
+      calibrationDirectory ??= window.CalibrationDirectory.mount($("#calibration-directory"), "main");
+      calibrationDirectory.refresh();
+    }
     if (view === "comparisons") { loadCalculations(); loadSavedComparisons(); }
     if (view === "optimization") { loadOptimizationConfig(); loadOptimizationJobs(); if (selectedJob) watchJob(selectedJob); }
     else clearTimeout(jobPoll);
@@ -2498,6 +2505,7 @@
       if (state.dirty && !confirm("当前设计尚未保存，确定退出登录？")) return false;
       state.dirty = false; return true;
     };
+    if (location.hash === '#calibration') navigate('calibration', false);
     const tasks = await Promise.allSettled([loadStatus(), api("/schema"), loadSeries()]);
     const schemaResult = tasks[1];
     if (schemaResult.status === "fulfilled" && Array.isArray(schemaResult.value.fields) && Array.isArray(schemaResult.value.groups)) {
@@ -2513,11 +2521,20 @@
       const message = schemaResult.status === "rejected" ? errorText(schemaResult.reason) : "参数结构接口返回格式无效。";
       showNotice(`参数定义读取失败：${message} 未识别参数仍可从原始数据中查看。`);
     }
-    navigate(location.hash.slice(1) || "workbench", false);
+    if (location.hash !== '#calibration' || !calibrationDirectory) navigate(location.hash.slice(1) || "workbench", false);
   }
   $$(".nav-item[data-view]").forEach(item => item.addEventListener("click", () => navigate(item.dataset.view)));
   $$("[data-go]").forEach(item => item.addEventListener("click", () => navigate(item.dataset.go)));
-  $(".brand").addEventListener("click", event => { event.preventDefault(); navigate("workbench"); });
+  $(".skip-link").addEventListener("click", event => {
+    event.preventDefault();
+    $("#main-content").focus();
+  });
+  window.addEventListener("beforeunload", event => {
+    if (state.dirty || state.invalidInputs.size) {
+      event.preventDefault();
+      event.returnValue = "";
+    }
+  });
   window.addEventListener("hashchange", () => navigate(location.hash.slice(1), false));
   $("#parameter-search").addEventListener("input", renderFields);
   $$("[data-input-mode]").forEach(node => node.addEventListener("click", () => {

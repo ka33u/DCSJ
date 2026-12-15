@@ -18,8 +18,9 @@ COOKIE = 'dcsj_session'
 SESSION_SECONDS = 12 * 60 * 60
 PASSWORD_ITERATIONS = 600_000
 PUBLIC = {'/login', '/login.js', '/auth.js', '/auth.css', '/healthz', '/api/v1/auth/login',
+          '/program-entry.js', '/programs.css', '/program-nav.css',
           '/app.js', '/styles.css', '/tx.js', '/tx.css', '/slots.js', '/slots.css', '/slot-picker.js', '/series-picker.js', '/design-series.js', '/design-series.css',
-          '/calibration.js', '/calibration.css'}
+          '/calibration.js', '/calibration.css', '/calibration-directory.js', '/calibration-directory.css'}
 router = APIRouter(tags=['登录与账号'])
 
 

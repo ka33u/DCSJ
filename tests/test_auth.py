@@ -1,6 +1,7 @@
 """Session enforcement and server-authoritative attribution on both workbenches."""
 import hashlib
 import time
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -21,9 +22,11 @@ def sign_in(client, username='测试作者', password='1234'):
 
 
 def test_anonymous_pages_apis_reports_and_resource_import_are_protected(anonymous):
-    for path in ('/', '/tx', '/slots', '/reports/old', '/tx/reports/old', '/docs'):
+    for path in ('/', '/main?series=YE3', '/tx', '/yd', '/slots', '/reports/old', '/tx/reports/old', '/yd/reports/old', '/docs'):
         r=anonymous.get(path,follow_redirects=False)
-        assert r.status_code==303 and r.headers['location'].startswith('/login?next=')
+        target = urlsplit(r.headers['location'])
+        assert r.status_code == 303 and target.path == '/login'
+        assert parse_qs(target.query)['next'] == [path]
     for path in ('/api/v1/status','/api/v1/models','/api/v1/tx/models','/api/v1/projects','/api/v1/slots','/openapi.json'):
         assert anonymous.get(path).status_code==401
     assert anonymous.post('/api/v1/resources/import',json={},headers={'X-DCSJ-Request':'1'}).status_code==401

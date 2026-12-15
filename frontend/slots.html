@@ -1,6 +1,19 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>定转子槽型库 · DCSJ</title><link rel="stylesheet" href="/slots.css"><link rel="stylesheet" href="/auth.css"><script src="/auth.js" defer></script><script src="/slot-picker.js" defer></script><script src="/slots.js" defer></script></head>
-<body class="slot-page"><header><a href="/">DCSJ · 电磁设计</a><a href="/#workbench">主工作台</a><a href="/tx">同心绕组</a><strong>定转子槽型库</strong><div data-account aria-label="当前登录用户"></div></header>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>定转子槽型库 · DCSJ</title><link rel="stylesheet" href="/slots.css"><link rel="stylesheet" href="/auth.css"><script src="/auth.js" defer></script><script src="/slot-picker.js" defer></script><script src="/slots.js" defer></script>  <link rel="stylesheet" href="/program-nav.css">
+</head>
+<body class="slot-page"><header class="program-bar">
+    <a class="program-home" href="/" aria-label="DCSJ 程序选择"><strong>DCSJ</strong><span>程序选择</span></a>
+    <nav class="program-tabs" aria-label="计算程序">
+      <a href="/main">常规电机</a>
+      <a href="/tx">双层同心绕组</a>
+      <a href="/yd">双速电机</a>
+    </nav>
+    <nav class="program-utilities" aria-label="公共工具">
+      <a href="/slots" aria-current="page">槽型库</a>
+      <a href="/docs" target="_blank" rel="noopener">API 文档</a>
+    </nav>
+    <div data-account aria-label="当前登录用户"></div>
+  </header>
 <main><h1>定转子槽型库</h1><p class="lead">按名称、图号查找完整槽型。内置槽型与个人副本分别管理，作者由保存账户确定。计算时统一换算 mm，等效槽形可跨程序识别名称和图号。</p>
 <div class="slot-layout"><aside class="slot-panel"><div class="slot-tabs" aria-label="槽型侧别"><button class="slot-button" data-side="stator" aria-pressed="true">定子槽</button><button class="slot-button" data-side="rotor" aria-pressed="false">转子槽</button></div>
 <form id="slot-search" class="slot-tools"><input id="query" type="search" aria-label="搜索槽型" placeholder="槽型名称 / 图号" maxlength="120"><button class="slot-button">搜索</button></form>

@@ -8,7 +8,7 @@ import sqlite3
 import threading
 
 ROOT = Path(__file__).resolve().parents[1]
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 _migration_lock = threading.Lock()
 _initialized = set()
 
@@ -45,6 +45,15 @@ def dumps(value):
 def database_path():
     directory = Path(os.getenv("DCSJ_DATA_DIR", str(ROOT / ".runtime")))
     return Path(os.getenv("DCSJ_PROJECTS_DB", str(directory / "projects.sqlite")))
+
+
+def snapshot_model_sql(module, alias=''):
+    """Index the same stripped model name used by calibration.describe, including Unicode spaces."""
+    key = {'main': 'SizeX', 'tx': 'TYP'}[module]
+    spaces = ('char(9,10,11,12,13,28,29,30,31,32,133,160,5760,'
+              '8192,8193,8194,8195,8196,8197,8198,8199,8200,8201,8202,8232,8233,8239,8287,12288)')
+    params = alias + 'parameters'
+    return f"CASE WHEN json_valid({params}) THEN trim(json_extract({params},'$.{key}'),{spaces}) END"
 
 
 def _migrate(db, path):
@@ -112,6 +121,11 @@ def _migrate(db, path):
                 "CREATE TABLE IF NOT EXISTS tx_calculations (id TEXT PRIMARY KEY, name TEXT NOT NULL, "
                 "parameters TEXT NOT NULL, result TEXT NOT NULL, created_at TEXT NOT NULL)",
                 "CREATE INDEX IF NOT EXISTS tx_calculations_created ON tx_calculations(created_at DESC)",
+                "CREATE TABLE IF NOT EXISTS yd_calculations (id TEXT PRIMARY KEY, name TEXT NOT NULL, "
+                "parameters TEXT NOT NULL, result TEXT NOT NULL, author TEXT NOT NULL, created_at TEXT NOT NULL)",
+                "CREATE INDEX IF NOT EXISTS yd_calculations_created ON yd_calculations(created_at DESC, id)",
+                f"CREATE INDEX IF NOT EXISTS calculations_model ON calculations({snapshot_model_sql('main')})",
+                f"CREATE INDEX IF NOT EXISTS tx_calculations_model ON tx_calculations({snapshot_model_sql('tx')})",
                 "CREATE TABLE IF NOT EXISTS calibration_contexts (id INTEGER PRIMARY KEY, "
                 "main_id TEXT UNIQUE REFERENCES calculations(id), tx_id TEXT UNIQUE REFERENCES tx_calculations(id), "
                 "CHECK ((main_id IS NULL) != (tx_id IS NULL)))",

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f7f6">
+  <title>选择计算程序 · DCSJ 电磁设计</title>
+  <script src="/program-entry.js"></script>
+  <link rel="stylesheet" href="/auth.css">
+  <link rel="stylesheet" href="/programs.css">
+  <script defer src="/auth.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#programs">跳到计算程序</a>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <div class="brand"><strong>DCSJ</strong><span>电磁设计</span></div>
+      <div data-account aria-label="当前登录用户"></div>
+    </div>
+  </header>
+  <main id="programs" tabindex="-1">
+    <h1>选择计算程序</h1>
+    <nav class="program-grid" aria-label="计算程序">
+      <a class="program-card standard" href="/main" aria-labelledby="main-title" aria-describedby="main-description">
+        <span class="drawing" aria-hidden="true"><span class="core"></span></span>
+        <div class="program-info">
+          <h2 id="main-title">常规电机</h2>
+          <p id="main-description">计算三相异步电机的额定性能、负载特性与转矩曲线。</p>
+          <span class="open-program">进入工作台 <span aria-hidden="true">→</span></span>
+        </div>
+      </a>
+      <a class="program-card concentric" href="/tx" aria-labelledby="tx-title" aria-describedby="tx-description">
+        <span class="drawing" aria-hidden="true"><span class="coils"><i></i><i></i></span></span>
+        <div class="program-info">
+          <h2 id="tx-title">双层同心绕组</h2>
+          <p id="tx-description">按线圈匝数与节距，计算绕组系数、谐波和电机性能。</p>
+          <span class="open-program">进入工作台 <span aria-hidden="true">→</span></span>
+        </div>
+      </a>
+      <a class="program-card dual" href="/yd" aria-labelledby="yd-title" aria-describedby="yd-description">
+        <span class="drawing" aria-hidden="true"><span class="pole-pair"><i></i><i></i></span></span>
+        <div class="program-info">
+          <h2 id="yd-title">双速电机</h2>
+          <p id="yd-description">按速度档分别计算，并排比较高、低速的转矩、效率与起动电流。</p>
+          <span class="open-program">进入工作台 <span aria-hidden="true">→</span></span>
+        </div>
+      </a>
+    </nav>
+    <section class="resource-section" aria-labelledby="resources-title">
+      <h2 id="resources-title">工具与资源</h2>
+      <nav class="resource-links" aria-labelledby="resources-title">
+        <a href="/slots">定转子槽型库 <span aria-hidden="true">→</span></a>
+        <a href="/main#resources">资源与用户数据 <span aria-hidden="true">→</span></a>
+        <a href="/docs">API 接口文档 <span aria-hidden="true">→</span></a>
+      </nav>
+    </section>
+  </main>
+</body>
+</html>

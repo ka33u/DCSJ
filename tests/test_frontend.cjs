@@ -133,6 +133,68 @@ test('login handles errors and duplicate submission and rejects external return 
   assert.equal(doc.querySelector('button').disabled,false);fail=false;submit();await settle();
   assert.deepEqual(destinations,['/']);assert.equal(calls[0].options.headers['X-DCSJ-Request'],'1');
   assert.equal(JSON.parse(calls[0].options.body).username,'张工');
+  for (const [path, fragment] of [['/', ''], ['/', '#calibration'], ['/main?q=YE3', '#catalog'],
+    ['/tx', '#calibration'], ['/yd', '#history']]) {
+    location.search='?next='+encodeURIComponent(path);
+    location.hash=fragment;
+    doc.querySelector('button').disabled=false;
+    submit();await settle();
+    assert.equal(destinations.at(-1),path+fragment);
+  }
+});
+
+test('program selection and all workbenches expose the three peer destinations', t => {
+  const programs = ['/main', '/tx', '/yd'];
+  const matches = 'a[href="/main"], a[href="/tx"], a[href="/yd"]';
+  const page = file => {
+    const dom = new JSDOM(readFileSync(resolve(root, 'frontend', file), 'utf8'));
+    t.after(() => dom.window.close());
+    return dom.window.document;
+  };
+  const portal = page('programs.html');
+  const destinations = [...portal.querySelector('main').querySelectorAll(matches)];
+  assert.deepEqual([...new Set(destinations.map(a => a.getAttribute('href')))], programs);
+  assert.ok(portal.querySelector('[data-account]'));
+  assert.equal(portal.querySelector('script[src$="/app.js"],script[src$="/tx.js"],script[src$="/yd.js"]'), null);
+  for (const [file, current] of [['index.html', '/main'], ['tx.html', '/tx'], ['yd.html', '/yd'], ['slots.html', null]]) {
+    const doc = page(file);
+    const nav = doc.querySelector('nav[aria-label="计算程序"]');
+    assert.ok(nav, file);
+    const peers = [...nav.querySelectorAll('a')];
+    const targetPath = link => new URL(link.getAttribute('href'), 'https://dcsj.invalid' + (current || '/slots')).pathname;
+    assert.deepEqual(peers.map(targetPath), programs, file);
+    const selected = peers.filter(a => a.getAttribute('aria-current') === 'page');
+    assert.deepEqual(selected.map(targetPath), current ? [current] : [], file);
+    if (current) assert.equal(selected[0].getAttribute('href'), '#workbench', 'current program keeps the open draft');
+    assert.ok(doc.querySelector('a[href="/"]'), file + ' links back to selection');
+  }
+});
+
+test('old root bookmarks preserve the query and exact workbench view while landing links stay on the portal', () => {
+  const { runInNewContext } = require('node:vm');
+  const source = readFileSync(resolve(root, 'frontend/program-entry.js'), 'utf8');
+  const redirect = (fragment, nextFragment) => {
+    const location = new URL('https://dcsj.invalid/?series=YE3%204' + fragment);
+    const window = new EventTarget();
+    window.location = location;
+    let destination = null;
+    location.replace = value => {
+      const target = new URL(value, location);
+      assert.equal(target.origin, location.origin);
+      destination = target.pathname + target.search + target.hash;
+    };
+    runInNewContext(source, { location, window, URL });
+    if (nextFragment) {
+      location.hash = nextFragment;
+      window.dispatchEvent(new Event('hashchange'));
+    }
+    return destination;
+  };
+  for (const tab of ['workbench','catalog','materials','projects','calibration','comparisons','modeling','optimization','resources','about']) {
+    assert.equal(redirect('#' + tab), '/main?series=YE3%204#' + tab);
+  }
+  for (const fragment of ['', '#programs', '#unknown']) assert.equal(redirect(fragment), null);
+  assert.equal(redirect('', '#catalog'), '/main?series=YE3%204#catalog');
 });
 
 test('shared session locks author, guards API writes and preserves drafts on expiry',async t=>{
@@ -158,7 +220,7 @@ async function app(t, route, extraFields = [], configure = () => {}) {
   const errors = [], calls = [];
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', error => errors.push(error.message));
-  const dom = new JSDOM(html, { url: 'https://dcsj.invalid/', runScripts: 'outside-only', virtualConsole });
+  const dom = new JSDOM(html, { url: 'https://dcsj.invalid/main', runScripts: 'outside-only', virtualConsole });
   const w = dom.window, doc = w.document;
   w.Headers=Headers;w.Request=Request;
   t.after(() => { w.close(); assert.deepEqual(errors, [], 'Unexpected frontend runtime errors'); });
@@ -189,6 +251,7 @@ async function app(t, route, extraFields = [], configure = () => {}) {
   w.eval(readFileSync(resolve(root,'frontend/auth.js'),'utf8'));
   w.eval(readFileSync(resolve(root,'frontend/design-versions.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/series-picker.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/design-series.js'),'utf8'));
   w.eval(readFileSync(resolve(root,'frontend/calibration.js'),'utf8'));
+  w.eval(readFileSync(resolve(root,'frontend/calibration-directory.js'),'utf8'));
   w.eval(script);
   await until(() => doc.querySelector('#connection-text').textContent === '服务已连接', 'App boot completed');
   await settle();
@@ -397,6 +460,34 @@ test('editing the current design invalidates an earlier pending snapshot load', 
   pending.release(snapshot('a', '迟到的记录')); await settle();
   assert.equal(ui.doc.querySelector('#current-design').textContent, '当前草稿');
   assert.equal(JSON.parse(ui.doc.querySelector('#raw-parameters').textContent).kW, 15);
+});
+
+test('leaving the main program prompts for an edited draft and releases the guard after save', async t => {
+  const ui = await app(t, (path, request) => {
+    if (path === '/example') return {name:'草稿', parameters};
+    if (path === '/projects' && request.method === 'POST') {
+      return {...request.body, id:'saved-draft', owner:'张工', revision:1, archived:0};
+    }
+  });
+  const prompts = () => !ui.w.dispatchEvent(new ui.w.Event('beforeunload', {cancelable:true}));
+  ui.nav('about');
+  ui.doc.querySelector('.skip-link').click();
+  assert.equal(ui.doc.activeElement.id, 'main-content');
+  assert.equal(ui.w.location.hash, '#about');
+  ui.nav('workbench');
+  assert.equal(prompts(), false);
+  ui.doc.getElementById('load-example').click();
+  await until(() => ui.doc.querySelector('[data-key="kW"]'), 'Example loaded');
+  assert.equal(prompts(), false);
+  const power = ui.doc.querySelector('[data-key="kW"]');
+  power.value = '15';
+  power.dispatchEvent(new ui.w.Event('input', {bubbles:true}));
+  assert.equal(prompts(), true);
+  ui.doc.getElementById('save-design').click();
+  ui.doc.getElementById('design-series-control-select').value = 'series:人工系列';
+  ui.doc.getElementById('save-form').dispatchEvent(new ui.w.Event('submit', {cancelable:true}));
+  await until(() => !ui.doc.getElementById('save-dialog').open, 'Design saved');
+  assert.equal(prompts(), false);
 });
 
 test('out-of-order project refreshes preserve the latest archive filter', async t => {
@@ -716,7 +807,7 @@ test('old comparison-only requirements do not reappear when continuing a snapsho
   assert.equal(old.inputs.ATA_req, .99, 'Original snapshot remains unchanged');
 });
 
-async function txApp(t, route = () => undefined, {loadExample=true}={}) {
+async function txApp(t, route = () => undefined, {loadExample=true,initialHash=''}={}) {
   const p = {TYP:'人工 TX 设计', P2:7.2, A1:2, D3:18, FE:1};
   const fields = Object.entries({TYP:'额定参数',P2:'额定参数',A1:'导线与绕组',D3:'铁心与槽型',FE:'计算系数'})
     .map(([key,group])=>({key,label:key,group,unit:key==='D3'?'cm':'',type:key==='TYP'?'text':'number'}));
@@ -727,7 +818,7 @@ async function txApp(t, route = () => undefined, {loadExample=true}={}) {
     resource_version:'synthetic.2',harmonics:[1,5,7,11,13,17].map((order,i)=>({order,turns:i<3?8:0,pitch:i<3?9-i:0,winding_factor:.1,relative_mmf_percent:i?-.2:100})),
     coils:[{index:1,span_cm:12,radius_cm:8,end_angle_rad:.8,height_cm:6}],details:{iron_loss_w:40,stator_copper_loss_w:50,rotor_copper_loss_w:30,total_loss_w:150,current_a:10,copper_mass_kg:3,iron_mass_kg:20,mean_turn_length_mm:300},report_text:'人工输出'};
   const errors=[],calls=[],virtualConsole=new VirtualConsole();virtualConsole.on('jsdomError',e=>errors.push(e.message));
-  const dom=new JSDOM(readFileSync(resolve(root,'frontend/tx.html'),'utf8'),{url:'https://dcsj.invalid/tx',runScripts:'outside-only',virtualConsole});
+  const dom=new JSDOM(readFileSync(resolve(root,'frontend/tx.html'),'utf8'),{url:'https://dcsj.invalid/tx'+initialHash,runScripts:'outside-only',virtualConsole});
   const w=dom.window,doc=w.document;
   w.Headers=Headers;w.Request=Request;
   w.HTMLElement.prototype.scrollIntoView=function(){};w.HTMLDialogElement.prototype.showModal=function(){this.open=true;};w.HTMLDialogElement.prototype.close=function(){this.open=false;this.dispatchEvent(new w.Event('close'));};w.confirm=()=>true;
@@ -744,7 +835,9 @@ async function txApp(t, route = () => undefined, {loadExample=true}={}) {
     }
     assert.notEqual(data,undefined,request.path);return {ok:true,json:async()=>data};
   };
-  t.after(()=>{w.close();assert.deepEqual(errors,[]);});w.eval(readFileSync(resolve(root,'frontend/auth.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/design-versions.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/series-picker.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/design-series.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/slot-picker.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/calibration.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/tx.js'),'utf8'));
+  t.after(()=>{w.close();assert.deepEqual(errors,[]);});w.eval(readFileSync(resolve(root,'frontend/auth.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/design-versions.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/series-picker.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/design-series.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/slot-picker.js'),'utf8'));w.eval(readFileSync(resolve(root,'frontend/calibration.js'),'utf8'));
+  w.eval(readFileSync(resolve(root,'frontend/calibration-directory.js'),'utf8'));
+  w.eval(readFileSync(resolve(root,'frontend/tx.js'),'utf8'));
   await until(()=>!doc.querySelector('#load-example').disabled,'TX starts');
   if(loadExample){doc.querySelector('#load-example').click();await until(()=>doc.querySelector('#design-title').textContent===p.TYP&&!doc.querySelector('#calculate').disabled,'TX example loaded');}
   return {w,doc,calls,p,result};
@@ -2389,3 +2482,170 @@ test('trial spreadsheet paste starts at the focused metric and rejects the entir
   assert.deepEqual(values(),['89.5','0.83','1460','6.8'],'Percent is only valid on efficiency and must not leak into power factor');
   assert.equal(ui.calls.filter(r => r.method==='POST').length,0,'Pasting does not persist the measurements');
 });
+
+test('no-load supply changes affect only no-load comparisons and partial loss records retain explicit zeros', async t => {
+  const state = calWorkspace('bench'), path = '/calibration/main/calculations/bench';
+  state.no_load_supply_match = {no_load_frequency_hz:{condition:'frequency_hz',abs_tolerance:.05}};
+  state.metrics.push(
+    {group:'no_load',key:'no_load_frequency_hz',label:'空载频率',unit:'Hz',calibratable:false},
+    {group:'no_load',key:'no_load_power_w',label:'空载输入功率',unit:'W',delta_unit:'W',calibratable:true,allow_zero:true},
+    {group:'loss',key:'stator_copper_loss_w',label:'定子铜耗',unit:'W',delta_unit:'W',calibratable:true,allow_zero:true});
+  Object.assign(state.predicted,{no_load_power_w:120,stator_copper_loss_w:81});
+  let sent;
+  const ui = await app(t, (url, req) => {
+    if (url === path) return state;
+    if (url === path+'/tests') {sent=req.body; return {id:'new-test'};}
+  });
+  ui.w.Calibration.open('main','bench','样机'); await settle();
+  const dialog=ui.doc.querySelector('#calibration-dialog');
+  const field=key=>dialog.querySelector('[name="'+key+'"]');
+  const edit=(key,value)=>typeTrialValue(ui.w,field(key),value);
+  const delta=key=>dialog.querySelector('[data-delta-for="'+key+'"]').textContent;
+  const advance=dialog.querySelector('[data-trial-next]');
+  edit('sample','样机 A');
+  dialog.querySelector('details[data-group=no_load]').open=true;
+  edit('no_load_power_w','125'); edit('no_load_frequency_hz','60');
+  assert.equal(advance.disabled,true);
+  assert.doesNotMatch(delta('no_load_power_w'),/\+5/);
+  edit('no_load_frequency_hz','50'); assert.match(delta('no_load_power_w'),/\+5/);
+  edit('no_load_frequency_hz','60');
+  dialog.querySelector('details[data-group=loss]').open=true;
+  edit('stator_copper_loss_w','0'); assert.equal(advance.disabled,false);
+  assert.match(delta('stator_copper_loss_w'),/-81/);
+  field('rated_conditions_confirmed').click();
+  ui.find('#calibration-dialog button','保存试验数据').click(); await settle();
+  assert.deepEqual(sent.measured,{no_load_frequency_hz:60,no_load_power_w:125,stator_copper_loss_w:0});
+});
+
+for (const moduleName of ['main', 'tx']) {
+  test(moduleName+' calibration directory opens historical records directly and preserves the workbench draft', async t => {
+    const state = calWorkspace('historic-calculation');
+    const base = '/api/v1/calibration/'+moduleName;
+    const workspacePath = base+'/calculations/'+state.calculation_id;
+    const target = calWorkspace('retest-calculation');
+    target.predicted.efficiency_pct = 92;
+    const entry = (id, name) => ({id, name, model:state.conditions.model, calculation_id:state.calculation_id,
+      calculation_name:'历史计算', author:'张工', created_at:created, summary:''});
+    for (const sample of ['本月样机', '留样复查']) {
+      const n = state.tests.length+1;
+      state.tests.push({id:'test-'+n, sample, author:'张工', tested_on:'2026-01-02',
+        rows:[{...calEfficiency, predicted:88, measured:89, delta:1}]});
+      state.profiles.push({id:'profile-'+n, name:'工装'+n, author:'张工', calculation_id:state.calculation_id,
+        test_ids:['test-'+n], coefficients:{efficiency_pct:{offset:1,count:1}}});
+      state.applications.push({id:'review-'+n, profile_id:'profile-'+n, profile_name:'工装'+n,
+        author:'张工', source_calculation_id:state.calculation_id, test_ids:['test-'+n], rows:[], checks:[]});
+    }
+    target.profiles = state.profiles.map(profile=>({...profile, preview_rows:[
+      {...calEfficiency, predicted:92, corrected:93, offset:1, count:1, status:'ok'},
+    ]}));
+    function handle(req) {
+      const path = req.url.pathname;
+      if (path === '/api/v1/example') return {name:'工作台草稿', parameters:{SizeX:'工作台草稿', kW:3}};
+      if (path === base+'/records') {
+        const params = req.url.searchParams, kind = params.get('kind');
+        const entries = {
+          tests:state.tests.map(test=>({...entry(test.id,test.sample),tested_on:test.tested_on})),
+          profiles:state.profiles.map(profile=>entry(profile.id,profile.name)),
+          applications:state.applications.map(record=>({...entry(record.id,record.profile_name),
+            profile_id:record.profile_id, source_calculation_id:state.calculation_id})),
+          calculations:params.has('profile_id')
+            ? [{...entry(target.calculation_id,'复测计算'), calculation_id:target.calculation_id, calculation_name:'复测计算'}]
+            : [entry(state.calculation_id,'历史计算')],
+        }[kind];
+        assert.ok(entries, 'Directory uses a supported record type');
+        const items = entries.filter(row=>row.name.includes(params.get('q') || ''));
+        const offset = Number(params.get('offset')), limit = Number(params.get('limit'));
+        return {items:items.slice(offset,offset+limit),total:items.length,offset,limit};
+      }
+      if (path === workspacePath && req.method === 'GET') return state;
+      if (path === base+'/calculations/'+target.calculation_id && req.method === 'GET') return target;
+      if (path === workspacePath+'/tests' && req.method === 'POST') {
+        const record = {...req.body, id:'test-new', author:'张工',
+          rows:[{...calEfficiency, predicted:88, measured:req.body.measured.efficiency_pct, delta:2}]};
+        state.tests.unshift(record);
+        return record;
+      }
+    }
+    const ui = moduleName === 'main'
+      ? await app(t, (_path,req)=>handle(req), [], w=>w.history.replaceState(null,'','#calibration'))
+      : await txApp(t, handle, {loadExample:false,initialHash:'#calibration'});
+    const {doc,w} = ui;
+    const directory = doc.getElementById(moduleName === 'main' ? 'calibration-directory' : 'tx-calibration-directory');
+    const row = id => {
+      const match = directory.querySelector('[data-entry-id="'+id+'"]');
+      return match && !match.closest('[hidden]') ? match : null;
+    };
+    const button = (node, text) => {
+      const control = [...node.querySelectorAll('button')].find(item=>item.textContent.trim()===text && !item.closest('[hidden]'));
+      assert.ok(control, 'Expected button '+text);
+      control.click();
+    };
+    const ready = () => doc.querySelector('#calibration-dialog [data-page][aria-pressed=true]');
+    const close = () => button(doc.querySelector('#calibration-dialog'),'关闭');
+    const nav = name => doc.querySelector('[data-view="'+name+'"]').click();
+
+    await until(()=>row('test-2'),'A direct #calibration link lists historical trials before any calculation');
+    assert.equal(directory.closest('[hidden]'),null);
+    assert.ok(!ui.calls.some(req=>req.url.pathname===workspacePath),'Viewing the directory alone does not open a snapshot');
+    nav('workbench'); doc.querySelector('#load-example').click();
+    const powerSelector = moduleName==='main' ? '#parameter-fields [data-key=kW]' : '[name=P2]';
+    await until(()=>doc.querySelector(powerSelector)?.value === (moduleName==='main' ? '3' : '7.2') &&
+      !doc.querySelector(powerSelector).disabled,'Sample parameters loaded');
+    typeTrialValue(w,doc.querySelector(powerSelector),'13.75');
+    nav('calibration'); await until(()=>row('test-2'),'Directory restored');
+
+    const search = directory.querySelector('[type=search]');
+    typeTrialValue(w,search,'留样'); button(directory,'搜索');
+    await until(()=>row('test-2') && !row('test-1'),'Search finds a past specimen on the server');
+    assert.ok(ui.calls.some(req=>req.url.pathname===base+'/records' && req.url.searchParams.get('q')==='留样'));
+    button(row('test-2'),'打开'); await until(ready,'Trial opened');
+    assert.equal(ready().dataset.page,'tests');
+    assert.equal(doc.querySelector('details[data-test-id="test-2"]').open,true);
+    close();
+    button(row('test-2'),'用于标定'); await until(ready,'Trial selected for fitting');
+    assert.equal(ready().dataset.page,'profiles');
+    assert.deepEqual([...doc.querySelectorAll('[name=test_id]:checked')].map(box=>box.value),['test-2']);
+    w.confirm=()=>true; close();
+
+    // Reset the filter explicitly so the check also works when filters are retained across tabs.
+    typeTrialValue(w,directory.querySelector('[type=search]'),''); button(directory,'搜索');
+    await until(()=>row('test-1'),'Filter cleared');
+    directory.querySelector('[data-kind=profiles]').click();
+    await until(()=>row('profile-2'),'Saved calibration plans listed');
+    button(row('profile-2'),'打开'); await until(ready,'Saved plan opened');
+    assert.equal(ready().dataset.page,'apply');
+    assert.equal(doc.querySelector('[name=profile_id]').value,'profile-2');
+    close();
+    button(row('profile-2'),'选择目标计算'); await until(()=>row(target.calculation_id),'Target snapshots listed');
+    assert.ok(ui.calls.some(req=>req.url.pathname===base+'/records' && req.url.searchParams.get('profile_id')==='profile-2'));
+    button(row(target.calculation_id),'预览标定'); await until(ready,'Chosen profile preview for target snapshot');
+    assert.equal(ready().dataset.page,'apply');
+    assert.equal(doc.querySelector('[name=profile_id]').value,'profile-2');
+    assert.deepEqual(calTableRows(doc.querySelector('.cal-target-preview')),[['效率 / %','92','+1 百分点','93','1']]);
+    assert.ok(!ui.calls.some(req=>req.method==='POST'),'Preview does not apply the profile');
+    close();
+    if (directory.querySelector('[data-kind=profiles]').closest('[hidden]')) button(directory,'返回目录');
+    await until(()=>row('profile-2'),'Return from target selection');
+    directory.querySelector('[data-kind=applications]').click();
+    await until(()=>row('review-2'),'Saved verifications listed');
+    button(row('review-2'),'打开'); await until(ready,'Selected verification opened');
+    assert.equal(doc.querySelector('details[data-application-id="review-2"]').open,true);
+    close();
+
+    directory.querySelector('[data-kind=tests]').click(); await until(()=>row('test-1'),'Trials listed again');
+    button(directory,'录入试验'); await until(()=>row(state.calculation_id),'Choose an existing calculation');
+    button(row(state.calculation_id),'录入'); await until(ready,'Trial form for the chosen snapshot opened');
+    assert.equal(ready().dataset.page,'tests');
+    const dialog=doc.querySelector('#calibration-dialog');
+    typeTrialValue(w,dialog.querySelector('[name=sample]'),'新试制样机');
+    typeTrialValue(w,dialog.querySelector('[name=efficiency_pct]'),'90');
+    dialog.querySelector('[name=rated_conditions_confirmed]').click(); button(dialog,'保存试验数据');
+    await until(()=>state.tests.some(test=>test.id==='test-new') && !dialog.querySelector('fieldset').disabled,'New trial saved');
+    close();
+    if (directory.querySelector('[data-kind=tests]').closest('[hidden]')) button(directory,'返回目录');
+    await until(()=>row('test-new'),'The saved trial appears in the directory');
+    assert.deepEqual(ui.calls.filter(req=>req.method==='POST').map(req=>req.url.pathname),[workspacePath+'/tests']);
+    nav('workbench');
+    assert.equal(doc.querySelector(powerSelector).value,'13.75','Historic trials never replace unsaved workbench parameters');
+  });
+}

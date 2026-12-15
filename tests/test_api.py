@@ -55,10 +55,21 @@ def test_input_boundaries_and_local_documentation(client):
     assert client.post('/api/v1/projects', content=' ' * (513 * 1024)).status_code == 413
     assert client.get('/api/v1/models?limit=201').status_code == 422
     assert client.get('/api/v1/modeling/templates?power_kw=12&poles=3').status_code == 422
-    assert client.get('/').status_code == 200
     assert 'cdn.jsdelivr.net' not in client.get('/docs').text
     assert client.get('/api-assets/swagger-ui.css').status_code == 200
     assert '/api/v1/comparisons' in client.get('/openapi.json').json()['paths']
+
+
+def test_program_entry_and_direct_workbench_routes(client):
+    for path, marker in (('/', '/program-entry.js'), ('/main', 'id="parameter-form"'),
+                         ('/tx', 'id="tx-view-workbench"'), ('/yd', 'id="yd-workbench"'),
+                         ('/slots', 'id="slot-editor"')):
+        page = client.get(path, follow_redirects=False)
+        assert page.status_code == 200 and marker in page.text, path
+    for path, mime in (('/program-entry.js', 'javascript'), ('/programs.css', 'text/css'),
+                       ('/program-nav.css', 'text/css')):
+        asset = client.get(path, follow_redirects=False)
+        assert asset.status_code == 200 and mime in asset.headers['content-type'], path
 
 
 def test_calculation_cannot_claim_unrelated_project_revision(client, parameters, snapshot):

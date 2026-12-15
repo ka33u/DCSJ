@@ -26,7 +26,12 @@ window.DCSJAuth=(()=>{
     current=await response.json();
     const host=document.querySelector('[data-account]');
     if(host){
-      const label=document.createElement('span');label.textContent='当前用户 · '+current.username;
+      const label=document.createElement('span');
+      const prefix=document.createElement('span');
+      prefix.className='account-prefix';
+      prefix.textContent='当前用户 · ';
+      label.title=current.username;
+      label.append(prefix,current.username);
       const logout=document.createElement('button');logout.type='button';logout.textContent='退出登录';
       logout.onclick=async()=>{
         if(account.beforeLogout&&!account.beforeLogout())return;

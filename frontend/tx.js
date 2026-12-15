@@ -16,13 +16,18 @@
     for(const el of $('parameters').querySelectorAll('input'))el.disabled=value;
     if(!value&&state.invalidField){state.invalidField.focus();state.invalidField=null;}
   }
+  let calibrationDirectory;
   async function navigate(view,force=false){
-    if(!['workbench','catalog','designs'].includes(view))view='workbench';
+    if(!['workbench','catalog','designs','calibration'].includes(view))view='workbench';
     if(!force&&state.view===view)return;
     state.view=view;
     for(const node of document.querySelectorAll('.tx-page'))node.hidden=node.id!=='tx-view-'+view;
     for(const link of document.querySelectorAll('[data-view]')){if(link.dataset.view===view)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');}
-    if(location.hash!=='#'+view)history.pushState(null,'','#'+view);
+    if((location.hash||view!=='workbench')&&location.hash!=='#'+view)history.pushState(null,'','#'+view);
+    if(view==='calibration'){
+      calibrationDirectory ??= window.CalibrationDirectory.mount($('tx-calibration-directory'),'tx');
+      await calibrationDirectory.refresh();
+    }
     if(view==='catalog')await search();
     if(view==='designs')await loadDesigns();
   }
@@ -308,9 +313,10 @@
   });
   task(async()=>{
     await window.DCSJAuth.ready;window.DCSJAuth.beforeLogout=()=>{if(state.busy){notice('请等待当前操作完成后退出登录。');return false;}if(state.changed&&!confirm('当前设计尚未保存，确定退出登录？'))return false;state.changed=false;return true;};
+    if(location.hash==='#calibration')await navigate('calibration');
     await loadSeries();state.schema=await api('/schema');buildForm();state.resource=await api('/status');
     $('resource-badge').textContent=state.resource.available?'资源 '+state.resource.resource_version:'TX 资源未安装';
     if(!state.resource.available)notice(state.resource.message,true);
-    await navigate(location.hash.slice(1)||'workbench',true);
+    await navigate(location.hash.slice(1)||'workbench');
   });
 })();

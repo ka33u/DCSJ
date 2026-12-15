@@ -100,3 +100,122 @@ def test_finite_repeated_measurements_do_not_overflow_mean():
     values = {"starting_current_ratio": sys.float_info.max}
     trials = [cal.compare(c["predicted"], values, c["conditions"])] * 3
     assert math.isfinite(cal.fit(trials)["starting_current_ratio"]["offset"])
+
+
+def test_main_no_load_uses_line_quantities_and_total_requires_all_rated_losses():
+    record = main_snapshot()
+    record["values"].update(I0=2, P0=132, Pcu=130, Pal=80, Pfe=90, Pfw1=20, Ps1=0)
+    d = cal.describe("main", record)
+    predicted = d["predicted"]
+    assert predicted["no_load_power_factor"] == pytest.approx(132 / (3 * 220 * 2))
+    assert predicted["no_load_current_a"] == 2
+    assert predicted["no_load_power_w"] == 132
+    assert predicted["total_loss_w"] == 320
+    assert predicted["stray_loss_w"] == 0
+    assert "no_load_line_voltage_v" not in predicted
+    assert "no_load_frequency_hz" not in predicted
+    assert "no_load_stator_copper_loss_w" not in predicted
+    assert d["no_load_supply_match"]["no_load_frequency_hz"]["abs_tolerance"] == .05
+    del record["values"]["Pcu"]
+    record["values"]["P0"] = 1e5
+    incomplete = cal.describe("main", record)["predicted"]
+    assert "total_loss_w" not in incomplete and "no_load_power_factor" not in incomplete
+    assert incomplete["no_load_power_w"] == 1e5
+    record["values"]["P0"] = 132
+    record["inputs"]["Jiefa"] = "D"
+    assert cal.describe("main", record)["predicted"]["no_load_power_factor"] == pytest.approx(132 / (math.sqrt(3) * 220 * 2))
+
+
+def test_tx_loss_components_use_snapshot_details_and_no_load_values_can_be_recorded_without_baselines():
+    record = tx_snapshot()
+    record["result"]["details"] = {
+        "current_a": 29, "magnetizing_current_a": 8.2, "iron_loss_w": 100,
+        "stator_copper_loss_w": 220, "rotor_copper_loss_w": 70, "mechanical_loss_w": 25,
+        "stray_loss_w": 10, "total_loss_w": 425.5,
+    }
+    d = cal.describe("tx", record)
+    predicted = d["predicted"]
+    assert not any(key.startswith("no_load_") for key in predicted)
+    assert predicted["rotor_conductor_loss_w"] == 70 and predicted["total_loss_w"] == 425.5
+    measured = {"no_load_current_a": 8.5, "no_load_speed_rpm": 1498, "no_load_stator_copper_loss_w": 30,
+                "iron_loss_w": 105, "stray_loss_w": 0}
+    rows = {r["key"]: r for r in cal.compare(predicted, measured, d["conditions"])}
+    assert rows["no_load_current_a"]["comparison_status"] == "no_prediction"
+    assert rows["no_load_speed_rpm"]["comparison_status"] == "record_only"
+    assert rows["no_load_current_a"]["measured"] == 8.5 and rows["no_load_current_a"]["predicted"] is None
+    assert rows["no_load_stator_copper_loss_w"]["delta"] is None
+    profile = cal.fit([list(rows.values())])
+    assert set(profile) == {"iron_loss_w", "stray_loss_w"}
+    overlay = {r["key"]: r for r in cal.apply(profile, predicted, d["conditions"])}
+    assert overlay["iron_loss_w"]["corrected"] == 105 and overlay["stray_loss_w"]["corrected"] == 0
+    with pytest.raises(cal.CalibrationError, match="没有可标定"):
+        cal.fit([[rows["no_load_current_a"]]])
+
+
+@pytest.mark.parametrize("supply,expected", [
+    ({}, True), ({"no_load_frequency_hz": 50.05}, True), ({"no_load_line_voltage_v": 220.05}, True),
+    ({"no_load_frequency_hz": 49.94}, False), ({"no_load_line_voltage_v": 216}, False),
+    ({"no_load_frequency_hz": 60, "no_load_speed_rpm": 1790}, False),
+])
+def test_real_no_load_supply_only_controls_no_load_residuals(supply, expected):
+    record = main_snapshot("D")
+    record["values"].update(I0=2.5, P0=100, Pfe=30)
+    d = cal.describe("main", record)
+    measurements = {"no_load_power_w": 102, "iron_loss_w": 29, "efficiency_pct": 87, **supply}
+    rows = {r["key"]: r for r in cal.compare(d["predicted"], measurements, d["conditions"])}
+    power = rows["no_load_power_w"]
+    assert power["comparison_status"] == ("comparable" if expected else "off_rating")
+    assert power["predicted"] == (100 if expected else None)
+    assert power["delta"] == (2 if expected else None)
+    assert rows["iron_loss_w"]["delta"] == -1
+    assert rows["efficiency_pct"]["delta"] == pytest.approx(.8)
+
+
+def test_line_currents_preserve_instrument_readings_and_explicit_average_precedence():
+    record = main_snapshot()
+    record["values"].update(I0=2)
+    d = cal.describe("main", record)
+    phases = {"no_load_current_l1_a": 2, "no_load_current_l2_a": 2.1, "no_load_current_l3_a": 2.5}
+
+    def compare(values):
+        return {r["key"]: r for r in cal.compare(d["predicted"], values, d["conditions"])}
+
+    rows = compare(phases)
+    assert "no_load_current_a" not in phases
+    assert rows["no_load_current_a"]["measurement_source"] == "phase_average"
+    assert rows["no_load_current_a"]["measured"] == pytest.approx(2.2)
+    assert rows["no_load_current_a"]["delta"] == pytest.approx(.2)
+    assert all(rows[k]["delta"] is None and rows[k]["measured"] == v for k, v in phases.items())
+    manual = compare({**phases, "no_load_current_a": 2.45})["no_load_current_a"]
+    assert manual["measurement_source"] == "entered" and manual["measured"] == 2.45
+    assert "no_load_current_a" not in compare({"no_load_current_l1_a": 2, "no_load_current_l3_a": 2.5})
+    assert "no_load_current_a" not in compare(dict.fromkeys(phases, 0))
+    off = compare({**phases, "no_load_frequency_hz": 60})
+    assert off["no_load_current_a"]["measurement_source"] == "phase_average"
+    assert off["no_load_current_a"]["delta"] is None
+
+
+@pytest.mark.parametrize("bad", [
+    {"no_load_power_factor": 1.01}, {"stator_copper_loss_w": -1}, {"no_load_line_voltage_v": 0},
+    {"no_load_frequency_hz": 0}, {"no_load_power_w": float("inf")}, {"no_load_current_l1_a": -1},
+])
+def test_loss_and_operating_condition_ranges(bad):
+    d = cal.describe("main", main_snapshot())
+    with pytest.raises(cal.CalibrationError, match="实测值超出有效范围"):
+        cal.compare(d["predicted"], bad, d["conditions"])
+
+
+def test_incomplete_legacy_rating_still_accepts_new_groups_as_observations_only():
+    record = main_snapshot()
+    record["values"].update(I0=2, Pfe=30)
+    del record["inputs"]["Ufai"]
+    d = cal.describe("main", record)
+    assert d["predicted"]["power_factor"] == .82
+    assert all(metric["group"] != "performance" and not metric["calibratable"] for metric in d["metrics"])
+    assert "no_load_current_a" not in d["predicted"] and "iron_loss_w" not in d["predicted"]
+    measured = {"no_load_line_voltage_v": 380, "no_load_current_a": 3.5, "iron_loss_w": 31}
+    rows = cal.compare(d["predicted"], measured, d["conditions"])
+    assert all(row["predicted"] is None and row["delta"] is None for row in rows)
+    assert {row["key"]: row["measured"] for row in rows} == measured
+    with pytest.raises(cal.CalibrationError, match="额定条件"):
+        cal.compare(d["predicted"], {**measured, "power_factor": .8}, d["conditions"])

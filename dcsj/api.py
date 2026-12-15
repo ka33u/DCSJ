@@ -46,6 +46,11 @@ from .tx_api import router as tx_router
 from .tx_parameters import TXInputError
 from .tx import TXUnavailableError
 app.include_router(tx_router)
+from .yd_api import router as yd_router
+from .yd_parameters import YDInputError
+from .yd_engine import YDCalculationError, YDEngineUnavailable
+from .yd_resources import YDResourceError
+app.include_router(yd_router)
 from .slots_api import router as slots_router
 app.include_router(slots_router)
 app.include_router(auth.router)
@@ -55,12 +60,16 @@ app.include_router(calibration_router)
 
 
 @app.exception_handler(TXInputError)
+@app.exception_handler(YDInputError)
+@app.exception_handler(YDCalculationError)
 @app.exception_handler(CalibrationError)
 async def tx_input_error(request, error):
     return JSONResponse({'detail': str(error)}, status_code=422)
 
 
 @app.exception_handler(TXUnavailableError)
+@app.exception_handler(YDEngineUnavailable)
+@app.exception_handler(YDResourceError)
 async def tx_unavailable(request, error):
     return JSONResponse({'detail': str(error)}, status_code=503)
 
@@ -344,8 +353,9 @@ async def bounded_body(request: Request, call_next):
         request._body = b"".join(chunks)
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
-    if request.url.path in {"/", "/app.js", "/styles.css", "/tx", "/tx.js", "/tx.css",
-                            "/calibration.js", "/calibration.css"}:
+    if request.url.path in {"/", "/main", "/program-entry.js", "/programs.css", "/program-nav.css",
+                            "/app.js", "/styles.css", "/tx", "/tx.js", "/tx.css", "/yd", "/yd.js", "/yd.css",
+                            "/calibration.js", "/calibration.css", "/calibration-directory.js", "/calibration-directory.css"}:
         response.headers["Cache-Control"] = "no-cache"
     return response
 
@@ -779,6 +789,26 @@ def feedback_optimization(identity: str, body: feedback.FeedbackInput):
 
 
 @app.get("/", include_in_schema=False)
+def program_selection():
+    return FileResponse(ROOT / "frontend/programs.html")
+
+
+@app.get("/program-entry.js", include_in_schema=False)
+def program_entry_script():
+    return FileResponse(ROOT / "frontend/program-entry.js", media_type="application/javascript")
+
+
+@app.get("/programs.css", include_in_schema=False)
+def program_selection_styles():
+    return FileResponse(ROOT / "frontend/programs.css")
+
+
+@app.get("/program-nav.css", include_in_schema=False)
+def program_navigation_styles():
+    return FileResponse(ROOT / "frontend/program-nav.css")
+
+
+@app.get("/main", include_in_schema=False)
 def index():
     return FileResponse(ROOT / "frontend/index.html")
 
@@ -816,6 +846,16 @@ def calibration_script():
 @app.get('/calibration.css', include_in_schema=False)
 def calibration_styles():
     return FileResponse(ROOT/'frontend/calibration.css', media_type='text/css')
+
+
+@app.get('/calibration-directory.js', include_in_schema=False)
+def calibration_directory_script():
+    return FileResponse(ROOT/'frontend/calibration-directory.js', media_type='application/javascript')
+
+
+@app.get('/calibration-directory.css', include_in_schema=False)
+def calibration_directory_styles():
+    return FileResponse(ROOT/'frontend/calibration-directory.css', media_type='text/css')
 
 
 @app.get('/series-picker.js', include_in_schema=False)

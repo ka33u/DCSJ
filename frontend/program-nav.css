@@ -1,0 +1,169 @@
+/* The outer navigation switches programs. Each rail only switches views within a program. */
+header.program-bar {
+  --program-ink: #173b40;
+  --program-accent: #17695d;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 clamp(16px, 2.5vw, 42px);
+  min-height: 58px;
+  padding: 0 max(3vw, calc((100% - 1542px) / 2));
+  border-bottom: 1px solid #d6e1de;
+  background: #fff;
+  color: var(--program-ink);
+  font: 14px/1.4 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+.program-bar a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  color: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.program-home { gap: 10px; }
+.program-home strong { font-size: 22px; line-height: 1; letter-spacing: -.8px; }
+.program-home span {
+  padding-left: 10px;
+  border-left: 1px solid #cad7d4;
+  font-size: 13px;
+}
+
+.program-tabs, .program-utilities { display: flex; align-items: stretch; }
+.program-tabs { align-self: stretch; gap: clamp(2px, 1vw, 16px); }
+.program-tabs a {
+  justify-content: center;
+  padding: 0 9px;
+  color: #4e6567;
+  border-bottom: 3px solid transparent;
+  border-top: 3px solid transparent;
+  font-weight: 550;
+}
+
+.program-tabs a[aria-current="page"] {
+  color: var(--program-accent);
+  border-bottom-color: currentColor;
+  font-weight: 700;
+}
+
+.program-utilities { gap: 15px; margin-left: auto; font-size: 12px; color: #50686b; }
+.program-utilities a[aria-current] { color: var(--program-accent); font-weight: bold; }
+.program-bar a:hover { color: var(--program-accent); text-decoration: underline; text-underline-offset: 4px; }
+.program-bar :focus-visible, .module-rail :focus-visible { outline: 2px solid #167568; outline-offset: -2px; }
+.program-bar [data-account] { min-width: 0; gap: 8px; }
+.program-bar [data-account]:empty { display: none; }
+.program-bar [data-account] > span {
+  max-width: min(16vw, 24ch);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.program-bar [data-account] button { min-height: 30px; color: #42605f; }
+
+.main-program-shell {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 28px;
+  max-width: 1640px;
+  min-height: 0;
+  margin: auto;
+  padding: 30px 3vw;
+}
+.main-program-shell .workspace, .main-program-shell #main-content { margin: 0; padding: 0; width: auto; min-width: 0; }
+.main-program-shell .sidebar, .tx-shell .module-rail {
+  display: block;
+  position: sticky;
+  inset: 20px auto auto;
+  align-self: start;
+  width: auto;
+  max-height: calc(100vh - 30px);
+  overflow-y: auto;
+  padding: 0;
+  background: transparent;
+  color: #3c5558;
+}
+.module-rail nav.module-views {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+}
+.module-rail nav.module-views > * {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #4d6467;
+  font: 500 13px/1.4 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.module-rail nav.module-views > :hover { background: #eaf1ef; }
+.module-rail nav.module-views > [aria-current="page"] {
+  background: #deece7;
+  color: #175c50;
+  box-shadow: inset 3px 0 #358473;
+  font-weight: 650;
+}
+.module-rail .rail-status {
+  margin: 18px 0 0;
+  padding: 12px;
+  border-top: 1px solid #d9e3e0;
+  color: #5d7474;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.module-rail .connection { color: inherit; }
+.module-rail .rail-status p { color: #5d7474; }
+@media (max-width: 1200px) {
+  .main-program-shell { grid-template-columns: 155px minmax(0, 1fr); gap: 20px; }
+}
+@media (max-width: 860px) {
+  header.program-bar { gap: 0 16px; min-height: 0; }
+  .program-home, .program-utilities { min-height: 44px; }
+  .program-tabs {
+    order: 1;
+    flex-basis: 100%;
+    border-top: 1px solid #e4ece9;
+  }
+  .program-tabs a { flex: 1; min-height: 40px; }
+  .program-bar [data-account] > span { max-width: 25vw; }
+  .main-program-shell, main.tx-shell { display: block; padding-top: 12px; }
+  .main-program-shell .sidebar, .tx-shell .module-rail {
+    position: static;
+    max-height: none;
+    margin: 0 0 14px;
+    overflow: visible;
+  }
+  .module-rail nav.module-views {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 4px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scrollbar-width: thin;
+  }
+  .module-rail nav.module-views > * { width: auto; flex: 0 0 auto; padding: 9px 11px; }
+  .module-rail nav.module-views > [aria-current="page"] { box-shadow: inset 0 -2px #358473; }
+  .module-rail .rail-status { margin: 4px 0 0; padding: 0 4px; border: 0; }
+}
+@media (max-width: 520px) {
+  header.program-bar { column-gap: 10px; }
+  .program-home { gap: 6px; }
+  .program-home strong { font-size: 19px; }
+  .program-home span { font-size: 12px; padding-left: 6px; }
+  .program-utilities { gap: 8px; }
+  .program-bar [data-account] { gap: 4px; }
+  .program-bar [data-account] > span { max-width: 18vw; font-size: 11px; }
+  .program-bar .account-prefix { display: none; }
+  .program-bar [data-account] button { padding: 3px 5px; font-size: 11px; }
+}
+@media print {
+  .program-bar, .module-rail { display: none !important; }
+  .main-program-shell, main.tx-shell { display: block; padding: 0; }
+}

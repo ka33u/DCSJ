@@ -2,7 +2,8 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 DCSJ_DATA_DIR=/app/.runtime DCSJ_PDF_FONT=/app/fonts/DCSJPdfSans.ttf
 WORKDIR /app
 COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt && useradd --create-home --uid 10001 dcsj
+RUN apt-get update && apt-get install -y --no-install-recommends dosbox && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir -r requirements.txt && useradd --create-home --uid 10001 dcsj
 COPY dcsj/*.py ./dcsj/
 COPY scripts/install_pdf_font.py scripts/import_resources.py ./scripts/
 RUN python scripts/install_pdf_font.py && chmod 0644 /app/fonts/DCSJPdfSans.ttf /app/fonts/OFL.txt

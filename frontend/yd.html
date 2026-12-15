@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>双速电机设计 · DCSJ</title>
+  <link rel="stylesheet" href="/tx.css">
+  <link rel="stylesheet" href="/auth.css">
+  <link rel="stylesheet" href="/yd.css">
+  <script src="/auth.js" defer></script>
+  <script src="/yd.js" defer></script>
+  <link rel="stylesheet" href="/program-nav.css">
+</head>
+<body>
+<header class="program-bar">
+    <a class="program-home" href="/" aria-label="DCSJ 程序选择"><strong>DCSJ</strong><span>程序选择</span></a>
+    <nav class="program-tabs" aria-label="计算程序">
+      <a href="/main">常规电机</a>
+      <a href="/tx">双层同心绕组</a>
+      <a href="#workbench" aria-current="page">双速电机</a>
+    </nav>
+    <nav class="program-utilities" aria-label="公共工具">
+      <a href="/slots">槽型库</a>
+      <a href="/docs" target="_blank" rel="noopener">API 文档</a>
+    </nav>
+    <div data-account aria-label="当前登录用户"></div>
+  </header>
+<main class="tx-shell yd-shell">
+  <aside class="tx-sidebar module-rail">
+    <nav class="module-views" aria-label="双速模块导航">
+      <a data-view="workbench" href="#workbench" aria-current="page">设计工作台</a>
+      <a data-view="catalog" href="#catalog">型号库</a>
+      <a data-view="history" href="#history">计算记录</a>
+    </nav>
+  </aside>
+  <div class="tx-content">
+    <p id="yd-status" role="status" aria-live="polite" hidden></p>
+    <section id="yd-workbench" aria-labelledby="yd-title">
+      <header class="heading">
+        <h1 id="yd-title">双速电机设计工作台</h1>
+        <div class="actions">
+          <button type="button" id="yd-example" disabled>载入示例</button>
+          <a class="button" href="#catalog">从型号库选择</a>
+          <button type="button" id="yd-import">导入参数文件</button>
+          <input id="yd-file" type="file" hidden>
+        </div>
+      </header>
+      <p id="yd-resource" hidden></p>
+      <div class="yd-work">
+        <section class="panel" aria-labelledby="yd-input-title">
+          <div class="panel-title"><h2 id="yd-input-title">设计参数</h2><span id="yd-source"></span></div>
+          <p id="yd-start">载入示例或选择型号后，可按参数组编辑。</p>
+          <form id="yd-form" novalidate hidden autocomplete="off">
+            <fieldset id="yd-editor">
+              <div class="yd-name-row">
+                <label for="yd-name">设计名称</label>
+                <input id="yd-name" type="text" maxlength="120" required>
+              </div>
+              <input id="yd-param-search" type="search" placeholder="搜索参数名称、符号或分组" aria-label="搜索设计参数">
+              <div id="yd-groups" class="yd-groups" role="group" aria-label="参数分组"></div>
+              <div id="yd-fields"></div>
+              <div class="yd-submit"><span id="yd-edit-state" role="status"></span><button id="yd-export" type="button">导出参数</button><button id="yd-calculate" class="primary" type="submit">计算并保存</button></div>
+            </fieldset>
+          </form>
+        </section>
+        <section class="panel" aria-labelledby="yd-output-title">
+          <div class="panel-title"><h2 id="yd-output-title">计算结果</h2><a id="yd-report" target="_blank" rel="noopener" hidden>打印报告 ↗</a></div>
+          <p id="yd-result-info">计算后可对照各转速的性能。</p>
+          <div id="yd-result"></div>
+        </section>
+      </div>
+    </section>
+    <section id="yd-list-view" hidden aria-labelledby="yd-list-title">
+      <header class="heading"><h1 id="yd-list-title">双速型号库</h1></header>
+      <div class="panel">
+        <form id="yd-list-search" role="search">
+          <input id="yd-query" type="search" maxlength="120" aria-label="搜索型号" placeholder="输入型号名称">
+          <button type="submit">搜索</button>
+        </form>
+        <p id="yd-list-status" role="status"></p>
+        <div id="yd-records" class="yd-scroll"></div>
+        <div id="yd-paging" class="yd-paging" hidden>
+          <span id="yd-page-count"></span><button type="button" id="yd-prev">上一页</button><button type="button" id="yd-next">下一页</button>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+</body>
+</html>

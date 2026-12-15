@@ -14,7 +14,7 @@ const entry = document => ({ id: 'synthetic-material', kind: 'materials', name: 
 async function app(t, initial = [], original) {
   let saved;
   const calls = [], errors = [], vc = new VirtualConsole(); vc.on('jsdomError', e => errors.push(e.message));
-  const dom = new JSDOM(readFileSync(resolve(root, 'frontend/index.html'), 'utf8'), { url: 'https://dcsj.invalid/', runScripts: 'outside-only', virtualConsole: vc });
+  const dom = new JSDOM(readFileSync(resolve(root, 'frontend/index.html'), 'utf8'), { url: 'https://dcsj.invalid/main', runScripts: 'outside-only', virtualConsole: vc });
   const w = dom.window, d = w.document;
   w.Headers=Headers;w.Request=Request;
   w.HTMLElement.prototype.scrollIntoView = function () {};

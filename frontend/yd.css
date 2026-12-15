@@ -1,0 +1,63 @@
+.yd-shell {max-width:1640px; gap:22px}
+.yd-shell [hidden] {display:none !important}
+.yd-shell .heading {gap:10px; flex-wrap:wrap; margin-bottom:15px}
+.yd-shell h1 {margin:0; font-size:clamp(21px,2vw,29px)}
+.yd-shell h2 {font-size:17px}
+.yd-shell .actions {gap:6px; flex-wrap:wrap}
+.yd-shell .actions a {align-content:center}
+.yd-shell .tx-sidebar nav {margin-top:0}
+.yd-shell .panel {padding:14px; margin:0; min-width:0}
+.yd-shell .panel-title {gap:8px; align-items:baseline; margin-bottom:10px; flex-wrap:wrap}
+.yd-shell .panel-title span,.yd-shell .panel-title a,#yd-edit-state {font-size:12px;color:#526e70}
+.yd-work {display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); align-items:start; gap:14px}
+#yd-resource,#yd-status {background:#e6f2ed; color:#2f5a50; padding:8px 12px; border-radius:6px; margin:0 0 12px; font-size:13px}
+#yd-status[data-error=true],#yd-resource {background:#fff2dc; color:#74521e}
+.yd-shell p {font-size:13px}
+.yd-shell fieldset {border:0; min-width:0; padding:0; margin:0}
+.yd-name-row {display:flex; gap:8px; align-items:center; margin-bottom:7px}
+.yd-name-row label {flex:none; font-size:12px}
+.yd-name-row input,#yd-param-search {width:100%; min-width:0; padding:5px 8px}
+.yd-shell input {font-size:13px; border:1px solid #c7d5d7; border-radius:5px; min-height:30px; color:#203b40; background:white}
+.yd-groups {display:flex; flex-wrap:wrap; gap:4px; margin:9px 0}
+.yd-groups button {padding:4px 7px; min-height:27px; font-size:12px}
+.yd-groups button[aria-pressed=true] {background:#e3f0ea; border-color:#80ab9d; color:#1f5c50}
+.yd-field-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,105px),1fr)); gap:6px 8px}
+.yd-field-grid label {min-width:0}
+.yd-field-grid label span {display:block; min-height:0; margin:0 0 2px; font-size:11px; color:#415e61; overflow-wrap:anywhere}
+.yd-field-grid input {width:100%; padding:3px 6px; min-height:28px; font-variant-numeric:tabular-nums}
+.yd-shell input[aria-invalid=true] {outline:1px solid #b45240; background:#fff6f3}
+.yd-submit {display:flex; align-items:center; justify-content:space-between; gap:6px; margin-top:12px}
+.yd-submit button {margin-left:auto}
+.yd-scroll {overflow:auto; max-width:100%}
+.yd-shell table {border-collapse:collapse; width:100%; font-size:12px; font-variant-numeric:tabular-nums}
+.yd-shell th,.yd-shell td {border-bottom:1px solid #e1e9e7; padding:5px 8px; text-align:left; line-height:1.4}
+.yd-shell th {background:#f0f5f3; color:#405f5f; font-weight:600}
+.yd-shell td {color:#254348}
+.yd-results th:not(:first-child),.yd-results td:not(:first-child) {text-align:right}
+.yd-results td {white-space:nowrap}
+.yd-results .yd-group-label {background:#fafcfb; color:#4a6964; font-weight:600; text-align:left}
+.yd-result-value small {display:block; color:#627a76; font-weight:400; font-size:10px}
+.yd-result-value.yd-fail {color:#a0382f}
+.yd-shell tbody tr button {padding:3px 7px; font-size:12px}
+#yd-list-search,.yd-paging {display:flex; align-items:center; gap:6px; flex-wrap:wrap}
+#yd-list-search {margin-bottom:8px}
+#yd-query {width:min(100%,330px); padding:5px 8px}
+.yd-paging {justify-content:flex-end; margin-top:10px}
+.yd-paging span {margin-right:auto; color:#526e70; font-size:12px}
+#yd-list-status {margin:0; font-size:12px}
+#yd-list-status:not(:empty) {padding:8px 0}
+#yd-result-info {font-size:12px; margin-bottom:7px; overflow-wrap:anywhere}
+.yd-variant {display:flex; align-items:center; gap:8px; margin:6px 0 10px}
+.yd-variant select {min-width:0; max-width:100%; flex:1; padding:5px; border:1px solid #c7d5d7; border-radius:5px; font:inherit; color:inherit}
+.yd-shell .tx-content {min-width:0}
+@media(max-width:1140px) { .yd-shell {grid-template-columns:135px minmax(0,1fr)} .yd-work {grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)} }
+@media(max-width:960px) { .yd-work {grid-template-columns:minmax(0,1fr)} }
+@media(max-width:760px) { .yd-shell .heading {display:flex} .yd-shell .panel {padding:11px} }
+@media(max-width:580px) {
+  .top {align-items:flex-start; flex-wrap:wrap; gap:8px 14px; padding:10px 14px}
+  .top nav {order:3; flex:1 1 100%; flex-wrap:wrap; gap:6px 15px}
+  .top [data-account] {margin-left:auto}
+  .yd-shell {padding-inline:10px}
+  .yd-field-grid {grid-template-columns:repeat(3,minmax(0,1fr))}
+  .yd-shell th,.yd-shell td {padding:4px}
+}
