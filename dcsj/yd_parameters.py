@@ -26,8 +26,8 @@ Wi|导线双边漆膜厚度|mm
 Lo1|定子导线电阻率|Ω·mm²/m
 Lo2|转子导条电阻率|Ω·mm²/m
 Lo|计算单输出控制
-dk|轴向通风孔直径|mm
 nk|径向通风道数
+dk|轴向通风孔直径|mm
 """)
 BB = _fields("""
 Q1|定子槽数
@@ -168,6 +168,9 @@ def require_computable(parameters):
     p = validate(parameters)
     if p['aa'][0] == 0:
         raise YDInputError('原档频率为 0，请填写实际电源频率后再计算。')
+    nk, dk = p['aa'][9:11]
+    if nk < 0 or nk != int(nk) or dk < 0:
+        raise YDInputError('请核对 AA 第 10 项径向通风道数 nk（非负整数）和第 11 项轴向通风孔直径 dk（非负）')
     if len(p['bb']) != len(BB):
         raise YDInputError(EXTENDED_REASON)
     return p

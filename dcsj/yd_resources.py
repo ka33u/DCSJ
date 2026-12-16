@@ -1,4 +1,4 @@
-"""Install the private YD model library and its original runtime files from a local archive."""
+"""Install the private YD model library and numerical tables from a local archive."""
 import argparse
 import hashlib
 import json
@@ -20,12 +20,10 @@ class YDResourceError(ValueError):
     pass
 
 
-# Fingerprints identify the original program version whose file and report formats we support.
-ENGINE_SHA256 = '0899a4a4976f8a173ae9c1c04eeaed99501b1d7457cb9da3c005d1f60426f6c9'
 CONST_SHA256 = '09909369043da006a2410410588a516aa82cdeb6de48740fec2b558297b2731f'
-RUNTIME_FILES = {'YD.EXE': ENGINE_SHA256, 'CONST': CONST_SHA256}
 CATALOG = 'models.json'
-_FORMAT = 1
+_CATALOG_FORMAT = 1
+_MANIFEST_FORMAT = 2
 
 
 def directory():
@@ -53,9 +51,12 @@ def _manifest(root, identity):
     try:
         manifest = json.loads(data)
         files = manifest['files']
-        if (manifest['format_version'] != _FORMAT or set(files) != {*RUNTIME_FILES, CATALOG} or
-                not all(files[k] == v for k, v in RUNTIME_FILES.items()) or
-                not re.fullmatch('[0-9a-f]{64}', files[CATALOG])):
+        # Older packages also list a binary. Only its manifest entry participates
+        # in the old package identifier. The native engine reads only CONST.
+        version = manifest['format_version']
+        expected = {1: {'YD.EXE', 'CONST', CATALOG}, _MANIFEST_FORMAT: {'CONST', CATALOG}}
+        if (set(files) != expected[version] or files['CONST'] != CONST_SHA256 or
+                not all(re.fullmatch('[0-9a-f]{64}', digest) for digest in files.values())):
             raise ValueError()
     except (KeyError, TypeError, ValueError):
         raise YDResourceError('YD 资源清单不兼容') from None
@@ -77,14 +78,18 @@ def _current():
         raise YDResourceError('无法读取 YD 资源，请检查安装目录') from exc
 
 
+def _check_constants(root):
+    try:
+        if _digest(_read(root / 'CONST', 256 * 1024)) != CONST_SHA256:
+            raise YDResourceError('YD 常数表 CONST 校验失败')
+    except OSError as exc:
+        raise YDResourceError('无法读取 YD 常数表 CONST') from exc
+
+
 def engine_dir():
-    root, _ = _current()
-    for name, expected in RUNTIME_FILES.items():
-        try:
-            if _digest(_read(root / name, 256 * 1024)) != expected:
-                raise YDResourceError(f'YD 运行文件校验失败（{name}）')
-        except OSError as exc:
-            raise YDResourceError(f'无法读取 YD 运行文件（{name}）') from exc
+    root, manifest = _current()
+    _check_constants(root)
+    _load_catalog(root, manifest)
     return root
 
 
@@ -104,27 +109,25 @@ def _summary(model, checks):
     if state == 'unverified' and isinstance(check, dict):
         if check.get('state') == 'verified':
             state = 'verified'
+        elif check.get('state') == 'rated_only' and isinstance(check.get('issue'), str):
+            state = 'rated_only'
+            issue = check['issue']
         elif check.get('state') == 'calculation_failed' and isinstance(check.get('issue'), str):
             state = 'calculation_failed'
             issue = '原库默认参数未完成计算。' + check['issue']
     return {'id': model['id'], 'name': p['name'], 'source': model['source'],
             'frequency_hz': p['aa'][0], 'windings': len(p['windings']), 'speeds': speeds,
-            'verification': state, 'available_for_calculation': not issue, 'issue': issue}
-
-
-@lru_cache(maxsize=1)
-def _verifier_digest():
-    from . import yd_engine, yd_parameters
-    return _digest(Path(yd_engine.__file__).read_bytes() + Path(yd_parameters.__file__).read_bytes())
+            'verification': state, 'available_for_calculation': state in ('unverified', 'verified', 'rated_only'), 'issue': issue}
 
 
 def _verified_models(base, package_id):
+    from . import yd_engine
     path = base / 'verification' / (package_id + '.json')
     if not path.is_file():
         return {}
     try:
         data = json.loads(_read(path, 2 * 1024 * 1024))
-        if (data['package_id'] == package_id and data['verifier'] == _verifier_digest()
+        if (data['package_id'] == package_id and data['verifier'] == yd_engine.kernel_sha256()
                 and isinstance(data['records'], dict)):
             return data['records']
     except (KeyError, TypeError, ValueError, OSError):
@@ -137,7 +140,7 @@ def _catalog_bytes(data):
     try:
         catalog = json.loads(data)
         items = catalog['models']
-        if not 1 <= len(items) <= 5000 or catalog['format_version'] != _FORMAT:
+        if not 1 <= len(items) <= 5000 or catalog['format_version'] != _CATALOG_FORMAT:
             raise ValueError()
         by_id = {}
         for item in items:
@@ -176,13 +179,16 @@ def _catalog(package_id=None):
 
 
 def status():
+    from . import yd_engine
     try:
-        engine_dir()
-        by_id, default, identity = _catalog()
+        root, manifest = _current()
+        _check_constants(root)
+        by_id, default, identity = _load_catalog(root, manifest)
         return {'available': True, 'model_versions': len(by_id), 'default_id': default,
-                'package_id': identity, 'engine_sha256': ENGINE_SHA256, 'const_sha256': CONST_SHA256}
+                'package_id': identity, 'engine': yd_engine.ENGINE_ID,
+                'engine_sha256': yd_engine.kernel_sha256(), 'const_sha256': CONST_SHA256}
     except YDResourceError as exc:
-        return {'available': False, 'model_versions': 0, 'message': str(exc)}
+        return {'available': False, 'engine': yd_engine.ENGINE_ID, 'model_versions': 0, 'message': str(exc)}
 
 
 def models(q='', limit=60, offset=0):
@@ -208,8 +214,8 @@ def model(identity, package_id=None):
 
 
 def example():
-    _, default, _ = _catalog()
-    return model(default)
+    _, default, identity = _catalog()
+    return model(default, identity)
 
 
 def _archive_files(archive):
@@ -218,22 +224,19 @@ def _archive_files(archive):
         if item.is_dir():
             continue
         key = item.filename.casefold()
+        if PurePosixPath(key).name != 'const' and not key.endswith(('.in', '.1')):
+            continue
         if key in names:
             raise YDResourceError('YD 压缩包有重名文件')
         names[key] = item
-    progs = [name for name in names if PurePosixPath(name).name == 'yd.exe']
-    if len(progs) != 1:
-        raise YDResourceError('压缩包应含一份 YD.EXE')
-    parent = PurePosixPath(progs[0]).parent
-    files = {}
-    for filename, expected in RUNTIME_FILES.items():
-        item = names.get(str(parent / filename.lower()))
-        if item is None or item.file_size > 256 * 1024:
-            raise YDResourceError(f'YD 安装包缺少有效的 {filename}')
-        data = archive.read(item)
-        if _digest(data) != expected:
-            raise YDResourceError(f'YD 安装包中的 {filename} 与支持的原程序版本不匹配')
-        files[filename] = data
+    constants = [item for name, item in names.items() if PurePosixPath(name).name == 'const']
+    if len(constants) != 1 or constants[0].file_size > 256 * 1024:
+        raise YDResourceError('压缩包应含一份有效的 YD 常数表 CONST')
+    parent = PurePosixPath(constants[0].filename.casefold()).parent
+    tables = archive.read(constants[0])
+    if _digest(tables) != CONST_SHA256:
+        raise YDResourceError('YD 常数表 CONST 与支持的版本不匹配')
+    files = {'CONST': tables}
     entries = []
     input_bytes = 0
     for key, item in sorted(names.items()):
@@ -252,7 +255,7 @@ def _archive_files(archive):
     if not entries:
         raise YDResourceError('YD 型号库为空')
     default = next((entry for entry in entries if entry['source'].lower() == 'yd100l1-42.in'), entries[0])
-    files[CATALOG] = _json({'format_version': _FORMAT, 'models': entries, 'default_id': default['id']})
+    files[CATALOG] = _json({'format_version': _CATALOG_FORMAT, 'models': entries, 'default_id': default['id']})
     if len(files[CATALOG]) > 8 * 1024 * 1024:
         raise YDResourceError('YD 型号库过大')
     return files, len(entries)
@@ -265,7 +268,7 @@ def install(path, destination=None):
             files, count = _archive_files(archive)
     except (zipfile.BadZipFile, OSError, RuntimeError) as exc:
         raise YDResourceError('不能读取 YD ZIP 安装包') from exc
-    manifest = _json({'format_version': _FORMAT, 'files': {k: _digest(v) for k, v in files.items()}})
+    manifest = _json({'format_version': _MANIFEST_FORMAT, 'files': {k: _digest(v) for k, v in files.items()}})
     identity = _digest(manifest)
     base.mkdir(parents=True, exist_ok=True)
     final = base / identity
@@ -307,19 +310,19 @@ def verify_installation(root):
     root = Path(root)
     package_id = root.name
     models_by_id, _, _ = _load_catalog(root, _manifest(root, package_id))
-    verifier = _verifier_digest()
-    if not yd_engine.emulator_path():
-        raise YDResourceError('请安装 DOSBox 后再验证原库参数')
+    _check_constants(root)
+    verifier = yd_engine.kernel_sha256()
 
     def check(model):
         p = model['parameters']
         try:
-            yd_engine.calculate(p, root)
-            result = {'state': 'verified'}
+            run = yd_engine.calculate(p, root)
+            if run.get('warnings'):
+                result = {'state': 'rated_only', 'issue': '额定工况已完成。' + run['warnings'][0]}
+            else:
+                result = {'state': 'verified'}
         except (yd_engine.YDEngineUnavailable, BusyError) as exc:
             raise YDResourceError('计算环境不可用，预检中止：' + str(exc)) from exc
-        except yd_engine.YDTimeoutError:
-            result = {'state': 'unverified'}
         except YDInputError as exc:
             result = {'state': 'invalid_input', 'issue': str(exc)}
         except yd_engine.YDCalculationError as exc:
@@ -341,10 +344,10 @@ def verify_installation(root):
 
 
 def main():
-    cli = argparse.ArgumentParser(description='从原始 YD ZIP 离线导入双速型号库和运行资源')
+    cli = argparse.ArgumentParser(description='从 YD ZIP 离线导入双速型号库和常数表')
     cli.add_argument('archive', type=Path)
     cli.add_argument('--directory', type=Path, default=None)
-    cli.add_argument('--verify', action='store_true', help='使用本机 DOSBox 逐个验证默认参数')
+    cli.add_argument('--verify', action='store_true', help='使用双速计算核心逐个验证默认参数')
     args = cli.parse_args()
     try:
         result = install(args.archive, args.directory)

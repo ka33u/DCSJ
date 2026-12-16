@@ -5,6 +5,7 @@ from zipfile import ZipFile
 
 import pytest
 
+from dcsj import yd_engine
 from dcsj import yd_parameters as yp
 from dcsj import yd_resources as yr
 from dcsj.storage import NotFoundError
@@ -28,6 +29,7 @@ def test_roundtrip_respects_winding_order_and_original_signal():
     assert binary.count(b'\r\n') == 7
     assert yp.parse_input(binary.replace(b'34,166', b'34,\r\n166'), p['name']) == p
     assert yp.schema()['groups']['dd'][2] == {'key': 'U1', 'label': '相电压', 'unit': 'V'}
+    assert [field['key'] for field in yp.schema()['groups']['aa'][-2:]] == ['nk', 'dk']
     assert yp.parse_input(binary.rstrip().rstrip(b',')[:-1], p['name']) == p  # final reserved zero omitted
     p['windings'][0]['speeds'][1]['dd'][15] = 0
     with pytest.raises(yp.YDInputError, match='ab'):
@@ -48,26 +50,33 @@ def test_anomalous_geometry_and_zero_frequency_require_review():
     yp.validate(p)
     with pytest.raises(yp.YDInputError, match='频率'):
         yp.require_computable(p)
+    p['aa'][0] = 50
+    p['aa'][-2:] = [2, 5.5]
+    assert yp.require_computable(yp.parse_input(yp.encode_input(p), p['name'])) == p
+    p['aa'][-2:] = [5.5, 2]
+    with pytest.raises(yp.YDInputError, match='通风道数'):
+        yp.require_computable(p)
 
 
 def test_install_is_atomic_and_model_files_are_verified(tmp_path, monkeypatch):
     dest = tmp_path / 'models'
     monkeypatch.setenv('DCSJ_YD_RESOURCES', str(dest))
-    blobs = {'YD.EXE': b'synthetic engine', 'CONST': b'synthetic constants'}
-    monkeypatch.setattr(yr, 'RUNTIME_FILES', {k: hashlib.sha256(v).hexdigest() for k, v in blobs.items()})
+    constants = b'synthetic constants'
+    monkeypatch.setattr(yr, 'CONST_SHA256', hashlib.sha256(constants).hexdigest())
     archive = tmp_path / 'fixture.zip'
 
-    def write(engine):
+    def write(tables):
         with ZipFile(archive, 'w') as zipped:
-            zipped.writestr('test/YD.EXE', engine)
-            zipped.writestr('test/const', blobs['CONST'])
+            zipped.writestr('test/const', tables)
             zipped.writestr('test/MY-CASE.in', yp.encode_input(specimen()))
             zipped.writestr('test/inp.in', b'temporary')
-            zipped.writestr('test/MANUAL.EXE', b'not exported')
 
     assert not yr.status()['available']
-    write(blobs['YD.EXE'])
+    write(constants)
     installed = yr.install(archive)
+    with ZipFile(archive, 'a') as zipped:
+        zipped.writestr('test/YD.EXE', b'ignored')
+        zipped.writestr('test/yd.exe', b'also ignored')
     assert yr.install(archive) == installed
     record = yr.example()
     assert record['name'] == 'MY-CASE' and [s['poles'] for s in record['speeds']] == [8, 2, 4]
@@ -76,20 +85,23 @@ def test_install_is_atomic_and_model_files_are_verified(tmp_path, monkeypatch):
     assert yr.model(record['id'])['parameters']['name'] == 'MY-CASE'
     with pytest.raises(NotFoundError):
         yr.model('missing')
-    assert set(p.name for p in yr.engine_dir().iterdir()) == {'manifest.json', yr.CATALOG, *blobs}
+    assert set(p.name for p in yr.engine_dir().iterdir()) == {'manifest.json', yr.CATALOG, 'CONST'}
     write(b'unexpected version')
     with pytest.raises(yr.YDResourceError, match='不匹配'):
         yr.install(archive)
     assert yr.status()['available']
     (Path(installed['directory']) / 'CONST').write_bytes(b'bad')
     assert not yr.status()['available']
-    write(blobs['YD.EXE'])
+    write(constants)
     assert yr.install(archive) == installed
     assert yr.status()['available']
 
-    from dcsj import yd_engine
-    monkeypatch.setattr(yd_engine, 'emulator_path', lambda: 'test')
     root = Path(installed['directory'])
+    (root / yr.CATALOG).write_bytes(b'{}')
+    with pytest.raises(yr.YDResourceError, match='型号库校验失败'):
+        yr.engine_dir()
+    assert not yr.status()['available']
+    assert yr.install(archive) == installed
 
     def fail(exc):
         def run(*args):
@@ -105,12 +117,15 @@ def test_install_is_atomic_and_model_files_are_verified(tmp_path, monkeypatch):
     with pytest.raises(yr.YDResourceError, match='环境不可用'):
         yr.verify_installation(root)
     assert yr.example()['verification'] == 'calculation_failed'
-    monkeypatch.setattr(yd_engine, 'calculate', fail(yd_engine.YDTimeoutError('超时')))
-    assert yr.verify_installation(root) == {'unverified': 1}
-    assert yr.example()['available_for_calculation']
+    monkeypatch.setattr(yd_engine, 'calculate', lambda *args: {'warnings': ['25% 负载未收敛']})
+    assert yr.verify_installation(root) == {'rated_only': 1}
+    assert yr.example()['available_for_calculation'] and '25%' in yr.example()['issue']
     monkeypatch.setattr(yd_engine, 'calculate', lambda *args: {})
     assert yr.verify_installation(root) == {'verified': 1}
     assert yr.example()['verification'] == 'verified'
+    with monkeypatch.context() as update:
+        update.setattr(yd_engine, 'kernel_sha256', lambda: '1' * 64)
+        assert yr.example()['verification'] == 'unverified'
 
     with ZipFile(archive, 'a') as zipped:
         zipped.writestr('test/OTHER.in', yp.encode_input(specimen()))
@@ -123,3 +138,31 @@ def test_install_is_atomic_and_model_files_are_verified(tmp_path, monkeypatch):
         yr.model(record['id'], '../' + installed['package_id'])
     with pytest.raises(NotFoundError):
         yr.model(record['id'], 'f'*64)
+
+
+def test_legacy_install_keeps_model_reference_without_executable(tmp_path, monkeypatch):
+    base = tmp_path / 'resources'
+    monkeypatch.setenv('DCSJ_YD_RESOURCES', str(base))
+    constants = b'synthetic tables'
+    monkeypatch.setattr(yr, 'CONST_SHA256', hashlib.sha256(constants).hexdigest())
+    archive = tmp_path / 'input.zip'
+    with ZipFile(archive, 'w') as zipped:
+        zipped.writestr('CONST', constants)
+        zipped.writestr('SYN.in', yp.encode_input(specimen()))
+    new = yr.install(archive)
+    original = yr.example()
+    catalog = (Path(new['directory']) / yr.CATALOG).read_bytes()
+    legacy = yr._json({'format_version': 1, 'files': {
+        'YD.EXE': 'd' * 64, 'CONST': yr.CONST_SHA256, yr.CATALOG: hashlib.sha256(catalog).hexdigest()}})
+    identity = hashlib.sha256(legacy).hexdigest()
+    old = base / identity
+    old.mkdir()
+    (old / 'manifest.json').write_bytes(legacy)
+    (old / 'CONST').write_bytes(constants)
+    (old / yr.CATALOG).write_bytes(catalog)
+    (base / 'current').write_text(identity)
+    assert yr.engine_dir() == old
+    assert yr.status()['engine_sha256'] == yd_engine.kernel_sha256()
+    assert yr.example() == {**original, 'package_id': identity}
+    assert yr.install(archive) == new
+    assert yr.model(original['id'], identity)['package_id'] == identity

@@ -24,7 +24,7 @@ def test_run_exports_and_history_survive_resource_removal(client, monkeypatch, t
     assert client.post(root + '/validate', json=payload).json()['valid']
     monkeypatch.setattr(yd_resources, 'engine_dir', lambda: tmp_path)
     monkeypatch.setattr(yd_engine, 'calculate', lambda inputs, directory: {
-        'speeds': [{'poles': 4}, {'poles': 2}], 'report_text': '合成输出 <test>', 'engine': 'test-double'})
+        'speeds': [{'poles': 4}, {'poles': 2}], 'report_text': '合成输出 <test>', 'engine': yd_engine.ENGINE_ID})
     preview = client.post(root + '/calculate', json={**payload, 'persist': False})
     assert preview.status_code == 200 and preview.json()['id'] is None
     assert client.get(root + '/calculations').json()['total'] == 0
@@ -40,12 +40,26 @@ def test_run_exports_and_history_survive_resource_removal(client, monkeypatch, t
         raise yd_engine.YDEngineUnavailable('缺少计算资源')
     monkeypatch.setattr(yd_resources, 'engine_dir', fail)
     assert client.get(root + '/calculations/' + saved['id']).json() == saved
-    assert '&lt;test&gt;' in client.get('/yd/reports/' + saved['id']).text
+    print_view = client.get('/yd/reports/' + saved['id']).text
+    assert '&lt;test&gt;' in print_view and 'YD 原生 Python 核心' in print_view
     assert client.post(root + '/calculate', json=payload).status_code == 503
     assert client.get(root + '/calculations').json()['total'] == 1
     assert client.get(root + '/calculations/not-saved').status_code == 404
     client.post('/api/v1/auth/logout')
     assert client.get(root + '/calculations').status_code == 401
+
+
+def test_status_and_previous_report_distinguish_calculation_engines(client, monkeypatch, tmp_path):
+    monkeypatch.setenv('DCSJ_YD_RESOURCES', str(tmp_path))
+    status = client.get('/api/v1/yd/status').json()
+    assert status['engine'] == 'yd-python' and not status['engine_available']
+    monkeypatch.setattr(yd_runs, 'get', lambda _: {
+        'name': '历史计算', 'author': '张工', 'created_at': '2026-01-01',
+        'result': {'engine': 'yd-dos-fortran', 'speeds': [], 'report_text': '旧版计算结果'},
+    })
+    report = client.get('/yd/reports/legacy').text
+    assert '原版 YD Fortran 核心' in report and '旧版计算结果' in report
+    assert '原生 Python' not in report
 
 
 @pytest.mark.parametrize('path', ['/validate', '/calculate', '/export-input'])

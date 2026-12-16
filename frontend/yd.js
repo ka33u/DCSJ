@@ -199,7 +199,7 @@
     renderFields(); renderResult(record);
     navigate('workbench');
     if (design.issue || parameters.bb.length !== state.schema.groups.bb.length) {
-      message(design.issue || '此参数文件采用扩展 BB 格式，可查看和导出。原计算程序需要 24 项 BB 参数。', true);
+      message(design.issue || '此参数文件采用扩展 BB 格式，可查看和导出。双速计算需要 24 项 BB 参数。', true);
     }
   }
   function validatedParameters() {
@@ -240,7 +240,10 @@
     ['绕组与磁路','details',[
       ['slot_fill_ratio','槽满率 / %',100],['current_a','定子电流 / A'],['magnetizing_current_a','励磁电流 / A'],
       ['electric_loading_a_cm','线负荷 / (A/cm)'],['stator_current_density_a_mm2','定子电流密度 / (A/mm²)'],
-      ['rotor_current_density_a_mm2','转子电流密度 / (A/mm²)'],['airgap_flux_g','气隙磁密 / T',0.0001],
+      ['bar_current_density_a_mm2','导条电流密度 / (A/mm²)'],
+      ['lower_bar_current_density_a_mm2','下笼导条电流密度 / (A/mm²)'],
+      ['rotor_current_density_a_mm2','端环电流密度 / (A/mm²)'],
+      ['airgap_flux_g','气隙磁密 / T',0.0001],
       ['stator_tooth_flux_g','定子齿磁密 / T',0.0001],['stator_yoke_flux_g','定子轭磁密 / T',0.0001],
       ['rotor_tooth_upper_flux_g','转子上齿磁密 / T',0.0001],['rotor_tooth_lower_flux_g','转子下齿磁密 / T',0.0001],
       ['rotor_yoke_flux_g','转子轭磁密 / T',0.0001],
@@ -256,7 +259,8 @@
     if (record?.id) report.href = '/yd/reports/'+encodeURIComponent(record.id);
     else report.removeAttribute('href');
     if (!record) {info.textContent='计算后可对照各转速的性能。'; return;}
-    info.textContent = [record.name, time(record.created_at), record.author].filter(Boolean).join(' · ');
+    const engine = {'yd-python':'YD 原生 Python 核心','yd-dos-fortran':'原版 YD Fortran 核心'}[record.result?.engine];
+    info.textContent = [record.name, time(record.created_at), record.author, engine].filter(Boolean).join(' · ');
     const variants=record.result?.variants || [];
     const comparison=node('div');
     if (variants.length>1) {
@@ -286,7 +290,9 @@
       const heading = node('th', section,'yd-group-label');
       heading.colSpan=speeds.length+1; rows.insertRow().append(heading);
       for (const [key, label, scale=1, relation] of available) {
-        const row = rows.insertRow(), labelCell=node('th',label); labelCell.scope='row'; row.append(labelCell);
+        const upperBar = key === 'bar_current_density_a_mm2' && speeds.some(s => s.details?.lower_bar_current_density_a_mm2 != null);
+        const row = rows.insertRow(), labelCell=node('th', upperBar ? '上笼' + label : label);
+        labelCell.scope='row'; row.append(labelCell);
         for (const speed of speeds) {
           const metric = (scope ? speed[scope] : speed)?.[key], cell = row.insertCell();
           cell.className='yd-result-value'; cell.textContent=display(metric,scale);

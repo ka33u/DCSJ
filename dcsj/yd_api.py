@@ -50,10 +50,7 @@ def styles():
 @router.get('/api/v1/yd/status')
 def status():
     info = yd_resources.status()
-    engine_available = info['available'] and bool(yd_engine.emulator_path())
-    if info['available'] and not engine_available:
-        info = {**info, 'message': '已载入双速型号资源，计算服务需要 DOSBox。'}
-    return {**info, 'engine_available': engine_available, 'model_count': info.get('model_versions', 0)}
+    return {**info, 'engine_available': info['available'], 'model_count': info['model_versions']}
 
 
 @router.get('/api/v1/yd/schema')
@@ -128,6 +125,8 @@ def report(identity: str):
     record = yd_runs.get(identity)
     name, author, stamp = (escape(record[key]) for key in ('name', 'author', 'created_at'))
     result = record['result']
+    engines = {yd_engine.ENGINE_ID: 'YD 原生 Python 核心', 'yd-dos-fortran': '原版 YD Fortran 核心'}
+    engine = escape(engines.get(result.get('engine'), result.get('engine') or '未记录计算核心'))
     text = escape(result['report_text'])
     variants = result.get('variants')
     if variants:
@@ -143,5 +142,5 @@ h1{{font-size:18px}} p,h3{{font-size:12px}} table{{border-collapse:collapse;marg
 th,td{{border:1px solid #bbc7c9;padding:4px;text-align:right}}tr{{break-inside:avoid}}
 pre{{overflow-x:auto;font:12px/1.4 "Courier New",monospace}}
 @media print{{body{{margin:0;padding:0;max-width:none}}button{{display:none}}pre{{font-size:9.5pt;overflow:visible}}}}
-</style><h1>{name} · 双速电机计算单</h1><p>{author} · {stamp}</p>
+</style><h1>{name} · 双速电机计算单</h1><p>{author} · {stamp} · {engine}</p>
 <button onclick="window.print()">打印计算单</button>{summary}<pre>{text}</pre></html>''')

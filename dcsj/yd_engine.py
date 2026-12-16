@@ -1,21 +1,18 @@
-"""Run the original dual-speed solver inside a private, per-calculation DOS drive."""
+"""Native variable-pole design and compatibility readers for historical YD reports."""
+from functools import lru_cache
 import hashlib
 import math
-import os
 from pathlib import Path
 import re
-import shutil
-import subprocess
-import tempfile
 import threading
 
 from .execution import BusyError
+from . import yd_circuit, yd_parameters, yd_resources
+from .yd_math import YDCalculationError, f32, printed
+from .yd_report import format_speed, format_inputs
 
+ENGINE_ID = 'yd-python'
 _slots = threading.BoundedSemaphore(2)
-_TIMEOUT = 25
-_MAX_REPORT = 512 * 1024
-_KERNEL_HASH = '0899a4a4976f8a173ae9c1c04eeaed99501b1d7457cb9da3c005d1f60426f6c9'
-_CONST_HASH = '09909369043da006a2410410588a516aa82cdeb6de48740fec2b558297b2731f'
 _NUM = r'[+-]?(?:\d+\.?\d*|\.\d+)(?:[DEde][+-]?\d+)?'
 _HEADER = re.compile(
     rf'^\s*\*\s*Power:\s*({_NUM})\s*\(kw\)\s*P:\s*({_NUM})\s*U:\s*({_NUM})\s*F:\s*({_NUM})',
@@ -31,58 +28,43 @@ _DETAILS = {
     'Pfe': 'iron_loss_w', 'Pfw': 'mechanical_loss_w', 'Ps': 'stray_loss_w',
     'Bg': 'airgap_flux_g', 'Bts': 'stator_tooth_flux_g', 'Bys': 'stator_yoke_flux_g',
     'Btru': 'rotor_tooth_upper_flux_g', 'Btrl': 'rotor_tooth_lower_flux_g', 'Byr': 'rotor_yoke_flux_g'}
-# DOSBox reads only this generated configuration, and mounts only the numerical job.
-_CONFIG = r"""[sdl]
-fullscreen=false
-output=surface
-[dosbox]
-machine=svga_s3
-memsize=16
-[cpu]
-core=normal
-cycles=fixed 70000
-[mixer]
-nosound=true
-[midi]
-mpu401=none
-mididevice=none
-[sblaster]
-sbtype=none
-[autoexec]
-mount C .
-C:
-Z:\CONFIG.COM -securemode
-YD.EXE <INPUT.DAT >LOG.TXT
-exit
-"""
 
 
 class YDEngineUnavailable(RuntimeError):
-    """The emulator or the pinned calculation resource is unavailable."""
+    """The validated material tables are unavailable."""
 
 
-class YDCalculationError(ValueError):
-    """The original program could not produce complete, interpretable speed results."""
+@lru_cache(maxsize=1)
+def kernel_sha256():
+    digest = hashlib.sha256()
+    for module in ('engine', 'parameters', 'math', 'geometry', 'slots', 'wires',
+                   'magnetics', 'bridge', 'cage', 'circuit', 'report'):
+        name = f'yd_{module}.py'
+        digest.update(name.encode('ascii'))
+        digest.update(Path(__file__).with_name(name).read_bytes())
+    return digest.hexdigest()
 
 
-class YDTimeoutError(YDCalculationError):
-    """The emulator exceeded this run's time budget."""
+@lru_cache(maxsize=1)
+def _decode_table(data):
+    try:
+        values = tuple(f32(float(value)) for value in re.split(rb'[,\s\x1a]+', data) if value)
+    except (ValueError, OverflowError) as exc:
+        raise YDEngineUnavailable('YD 常数表数值格式无效') from exc
+    if len(values) != 693:
+        raise YDEngineUnavailable('YD 常数表长度不符')
+    return values
 
 
-def emulator_path():
-    override = os.environ.get('DCSJ_YD_DOSBOX')
-    if override:
-        return shutil.which(override)
-    for candidate in ('dosbox', '/Applications/dosbox.app/Contents/MacOS/DOSBox'):
-        found = shutil.which(candidate)
-        if found:
-            return found
-    for base in ('ProgramFiles(x86)', 'ProgramFiles'):
-        if os.environ.get(base):
-            for exe in sorted(Path(os.environ[base]).glob('DOSBox-*/DOSBox.exe'), reverse=True):
-                if exe.is_file():
-                    return str(exe)
-    return None
+def _load_table(directory):
+    try:
+        with (Path(directory) / 'CONST').open('rb') as handle:
+            data = handle.read(256 * 1024 + 1)
+    except OSError as exc:
+        raise YDEngineUnavailable('请先导入 YD 常数表 CONST') from exc
+    if hashlib.sha256(data).hexdigest() != yd_resources.CONST_SHA256:
+        raise YDEngineUnavailable('YD 常数表 CONST 校验失败')
+    return _decode_table(data)
 
 
 def _number(text):
@@ -221,67 +203,105 @@ def verify_detail(text, all_speeds):
         raise YDCalculationError('原程序详表缺少部分工况')
 
 
-def _stage(directory, resource, name, expected_hash):
-    try:
-        if resource.stat().st_size > 256 * 1024:
-            raise YDEngineUnavailable(f'YD 资源大小无效：{name}')
-        payload = resource.read_bytes()
-    except OSError as exc:
-        raise YDEngineUnavailable(f'请先安装 YD 计算资源：{name}') from exc
-    if hashlib.sha256(payload).hexdigest() != expected_hash:
-        raise YDEngineUnavailable(f'YD 资源校验失败：{name}')
-    (directory / name).write_bytes(payload)
+_PRECISION = {
+    'Eff1': 4, 'Pf1': 4, 'AJ': 1, 'Sn': 4, 'Sf': 4, 'A1': 1,
+    'Pcu': 1, 'Pal': 1, 'Pfe': 1, 'PfwW': 1, 'PsW': 1,
+    'Bg': 0, 'Bts': 0, 'Bys': 0, 'Btru': 0, 'Btrl': 0, 'Byr': 0,
+}
+# In the solver Ps/Pfw are per unit. Printed Ps/Pfw and the API are in watts.
+_NATIVE_DETAILS = {**_DETAILS, 'J2': 'bar_current_density_a_mm2'}
+for _symbol in ('Pfw', 'Ps'):
+    _NATIVE_DETAILS[_symbol + 'W'] = _NATIVE_DETAILS.pop(_symbol)
 
 
-def _report(directory, name):
-    path = directory / name
-    if not path.is_file():
-        path = directory / name.lower()
-    if not path.is_file():
-        raise YDCalculationError(f'原程序未生成 {name}，请核对参数与绕组切换标志')
-    if not 0 < path.stat().st_size <= _MAX_REPORT:
-        raise YDCalculationError(f'原程序的 {name} 报告长度异常')
-    return path.read_bytes().decode('gbk', errors='replace').replace('\r\n', '\n').rstrip('\x1a\n')
+def _values(s, fields):
+    return {key: printed(getattr(s, symbol), _PRECISION.get(symbol, 2))
+            for symbol, key in fields.items()}
+
+
+def _result(s, wi, si, dd, frequency):
+    metrics = _values(s, _PERFORMANCE)
+    details = _values(s, _NATIVE_DETAILS)
+    if s.Zc >= 5:
+        details['lower_bar_current_density_a_mm2'] = printed(s.J2_lower, 2)
+    if not (0 < metrics['efficiency'] <= 1 and 0 < metrics['power_factor'] <= 1 and
+            0 <= metrics['slip'] < 1 and all(v >= 0 for v in metrics.values()) and
+            all(details[k] >= 0 for k in _LOSSES)):
+        raise YDCalculationError('计算所得性能或损耗超出有效范围，请核对绕组、材料及功率参数')
+    synchronous = 120 * frequency / dd[1]
+    metrics.update(synchronous_speed_rpm=synchronous, speed_rpm=synchronous * (1 - metrics['slip']))
+    details['total_loss_w'] = round(sum(details[key] for key in _LOSSES), 1)
+    targets = {_PERFORMANCE[symbol]: dd[i] for i, symbol in
+               enumerate(('Eff1', 'Pf1', 'Ist1', 'Tst1', 'Tm1'), 3)}
+    return {'winding_index': wi, 'speed_index': si, 'poles': int(dd[1]), 'power_kw': dd[0],
+            'phase_voltage_v': dd[2], 'frequency_hz': frequency, 'metrics': metrics,
+            'targets': targets, 'details': details}
+
+
+def _load_curve(state):
+    for ratio, s in yd_circuit.load_points(state):
+        yield {
+            'load_ratio': printed(ratio, 2), 'power_kw': printed(s.kW, 2),
+            'input_kw': printed(f32(s.Pg * f32(.001) + s.kW), 2),
+            'efficiency': printed(s.Eff1, 4), 'power_factor': printed(s.Pf1, 4),
+            'maximum_torque_ratio': printed(s.Tm1, 2), 'current_a': printed(s.II1, 2),
+            'slip': printed(s.Sn, 4), 'mechanical_loss_kw': printed(f32(s.PfwW * f32(.001)), 4),
+            'iron_loss_kw': printed(f32(s.Pfe * f32(.001)), 4),
+            'stator_copper_loss_kw': printed(f32(s.Pcu * f32(.001)), 4),
+            'rotor_conductor_loss_kw': printed(f32(s.Pal * f32(.001)), 4),
+            'total_loss_kw': printed(f32(s.pg * s.kW), 4),
+        }
+
+
+def _candidate(table, p, point, warnings):
+    speeds, reports = [], {}
+    for wi, winding in enumerate(p['windings'], 1):
+        cc = winding['cc'].copy()
+        if point is not None:
+            cc[2], cc[5] = point
+        for si, speed in enumerate(winding['speeds'], 1):
+            dd = speed['dd']
+            context = f'绕组 {wi}，{int(dd[1])} 极'
+            if point is not None:
+                context += f'，L={cc[2]:g}，Z={cc[5]:g}'
+            try:
+                state = yd_circuit.solve(table, p['aa'], p['bb'], cc, dd)
+                row = _result(state, wi, si, dd, p['aa'][0])
+                if abs(state.Lo) == 2:
+                    row['load_curve'] = []
+                    try:
+                        row['load_curve'].extend(_load_curve(state))
+                    except YDCalculationError as exc:
+                        row['load_warning'] = str(exc)
+                        warnings.append(f'{context}：{exc}')
+                reports[row['poles']] = format_speed(state, row, p['aa'][8] < 0)
+            except YDCalculationError as exc:
+                raise YDCalculationError(f'{context}：{exc}') from exc
+            except (ArithmeticError, ValueError) as exc:
+                raise YDCalculationError(f'{context}：数值超出计算范围，请核对槽型尺寸、气隙和绕组参数') from exc
+            speeds.append(row)
+    _ordered_speeds(speeds)
+    return speeds, '\n\n'.join(reports[row['poles']] for row in speeds)
 
 
 def calculate(parameters, runtime_dir):
-    from .yd_parameters import encode_input, require_computable
-    parameters = require_computable(parameters)
-    points = _scan_points(parameters)
-    input_bytes = encode_input(parameters)
-    executable = emulator_path()
-    if not executable:
-        raise YDEngineUnavailable('需要安装 DOSBox 0.74-3，或通过 DCSJ_YD_DOSBOX 指定安装路径')
+    """Solve in memory. All rated speed and scan combinations are required."""
+    p = yd_parameters.require_computable(parameters)
+    points = _scan_points(p)
+    table = _load_table(runtime_dir)
     if not _slots.acquire(blocking=False):
         raise BusyError('YD 计算正在运行，请稍后重试')
     try:
-        with tempfile.TemporaryDirectory(prefix='dcsj-yd-') as temp:
-            root = Path(temp)
-            drive = root / 'drive'
-            drive.mkdir()
-            _stage(drive, Path(runtime_dir) / 'YD.EXE', 'YD.EXE', _KERNEL_HASH)
-            _stage(drive, Path(runtime_dir) / 'CONST', 'CONST', _CONST_HASH)
-            (drive / 'INPUT.DAT').write_bytes(input_bytes)
-            config = root / 'emulator.conf'
-            config.write_text(_CONFIG, encoding='ascii')
-            env = {**os.environ, 'SDL_VIDEODRIVER':'dummy', 'SDL_AUDIODRIVER':'dummy'}
-            try:
-                run = subprocess.run([executable, '-conf', str(config), '-noconsole'], cwd=drive, env=env,
-                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                     timeout=_TIMEOUT, check=False)
-            except subprocess.TimeoutExpired as exc:
-                raise YDTimeoutError('原程序计算超时，请检查绕组切换和迭代参数') from exc
-            except OSError as exc:
-                raise YDEngineUnavailable('DOSBox 无法启动，请检查安装路径及运行权限') from exc
-            if run.returncode:
-                raise YDEngineUnavailable(f'DOSBox 未正常结束（退出码 {run.returncode}）')
-            summary = _report(drive, 'OUTD1')
-            speeds, variants = _bind_reports(summary, parameters, points)
-            detailed = ''
-            if parameters['aa'][8] < 0:
-                detailed = _report(drive, 'OUTD2')
-                verify_detail(detailed, [s for v in variants for s in v['speeds']] if variants else speeds)
+        variants, reports, warnings = [], [], []
+        for point in points or [None]:
+            speeds, text = _candidate(table, p, point, warnings)
+            if point is not None:
+                variants.append({'length_mm': point[0], 'conductors_per_slot': point[1], 'speeds': speeds})
+            reports.append(text)
+        reports.append(format_inputs(p))
+        return {'engine': ENGINE_ID, 'kernel_sha256': kernel_sha256(), 'const_sha256': yd_resources.CONST_SHA256,
+                'speeds': variants[0]['speeds'] if variants else speeds,
+                **({'warnings': warnings} if warnings else {}),
+                **({'variants': variants} if variants else {}), 'report_text': '\n\n'.join(reports)}
     finally:
         _slots.release()
-    return {'engine':'yd-dos-fortran', 'kernel_sha256':_KERNEL_HASH, 'const_sha256':_CONST_HASH,
-            'speeds':speeds, **({'variants':variants} if variants else {}), 'report_text':'\n\n'.join(part for part in (summary, detailed) if part)}

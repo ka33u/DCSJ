@@ -23,7 +23,7 @@ async function workbench(t,{hash='',engine=true,firstCalculationError=null,scan=
     calls.push({route,body,q:url.searchParams.get('q')});
     let data;
     switch(route) {
-      case '/status':data={available:true,engine_available:engine,message:engine?'':'计算服务需要 DOSBox。'};break;
+      case '/status':data={available:engine,engine:'yd-python',engine_available:engine,message:engine?'':'YD 常数表 CONST 校验失败'};break;
       case '/schema':data=schema();break;
       case '/example':case '/models/model-a':data=design;break;
       case '/models':data={total:1,items:[{id:design.id,name:design.name,speeds:[{poles:8,power_kw:2},{poles:4,power_kw:5}]}]};break;
@@ -32,8 +32,9 @@ async function workbench(t,{hash='',engine=true,firstCalculationError=null,scan=
           const detail=firstCalculationError; firstCalculationError=null;
           return {ok:false,status:422,json:async()=>({detail})};
         }
-        data={id:'run-a',name:body.parameters.name,parameters:body.parameters,author:'张工',created_at:date,result:{package_id:'b'.repeat(64),source:{id:body.base_model_id,package_id:body.base_package_id},
-          speeds:[{label:'低速',phase_voltage_v:220,metrics:{efficiency:.86},targets:{efficiency:.88}},
+        data={id:'run-a',name:body.parameters.name,parameters:body.parameters,author:'张工',created_at:date,result:{engine:'yd-python',package_id:'b'.repeat(64),source:{id:body.base_model_id,package_id:body.base_package_id},
+          speeds:[{label:'低速',phase_voltage_v:220,metrics:{efficiency:.86},targets:{efficiency:.88},
+            details:{bar_current_density_a_mm2:3.2,rotor_current_density_a_mm2:2.4}},
                   {label:'高速',phase_voltage_v:220,metrics:{efficiency:.91},targets:{efficiency:.90}}]}};
         if (scan) data.result.variants=[
           {length_mm:80,conductors_per_slot:32,speeds:data.result.speeds},
@@ -69,6 +70,9 @@ test('YD groups preserve winding order, compare both speeds, and reopen a signed
   assert.equal(post.body.base_package_id,design.package_id);
   assert.deepEqual(post.body.parameters.windings[0].speeds.map(s=>s.dd[1]),[4,6]);
   assert.match(by('yd-result').textContent,/低速高速/);
+  assert.match(by('yd-result-info').textContent,/YD 原生 Python 核心/);
+  assert.match(by('yd-result').textContent,/导条电流密度 [^0-9]+3\.2/);
+  assert.match(by('yd-result').textContent,/端环电流密度 [^0-9]+2\.4/);
   assert.equal(by('yd-result').querySelector('td.yd-fail').textContent,'86≥ 88');
   assert.equal(by('yd-report').getAttribute('href'),'/yd/reports/run-a');
   by('yd-name').value='新名称';by('yd-name').dispatchEvent(new w.Event('input'));
@@ -93,7 +97,7 @@ test('YD catalog supports search and parameter browsing when the calculation eng
   assert.equal(by('yd-form').hidden,false);
   assert.equal(by('yd-calculate').disabled,true);
   assert.equal(by('yd-export').disabled,false);
-  assert.match(by('yd-resource').textContent,/DOSBox/);
+  assert.match(by('yd-resource').textContent,/CONST/);
 });
 
 test('a solver failure retains edits and allows another calculation with corrected inputs',async t=>{
