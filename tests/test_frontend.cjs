@@ -808,8 +808,8 @@ test('old comparison-only requirements do not reappear when continuing a snapsho
 });
 
 async function txApp(t, route = () => undefined, {loadExample=true,initialHash=''}={}) {
-  const p = {TYP:'人工 TX 设计', P2:7.2, A1:2, D3:18, FE:1};
-  const fields = Object.entries({TYP:'额定参数',P2:'额定参数',A1:'导线与绕组',D3:'铁心与槽型',FE:'计算系数'})
+  const p = {TYP:'人工 TX 设计', P2:7.2, P:4, Q1:36, A1:2, D3:18, FE:1};
+  const fields = Object.entries({TYP:'额定参数',P2:'额定参数',P:'额定参数',Q1:'铁心与槽型',A1:'导线与绕组',D3:'铁心与槽型',FE:'计算系数'})
     .map(([key,group])=>({key,label:key,group,unit:key==='D3'?'cm':'',type:key==='TYP'?'text':'number'}));
   for(let i=1;i<=6;i++)for(const prefix of ['NDXP','YDXP']){
     const key=`${prefix}(${i})`;p[key]=i<4?(prefix==='NDXP'?8:10-i):0;fields.push({key,label:key,group:'线圈组',type:'number',unit:''});
@@ -1008,6 +1008,74 @@ test('TX author is revision metadata and My Designs resumes its original identit
   await until(()=>design.revision===2,'Saved design updated');
   const update=a.calls.find(c=>c.method==='PUT');assert.equal(update.path,'/designs/tx-author');
   assert.equal(update.body.expected_revision,1);assert.equal(update.body.author,'张工');assert.equal(update.body.base_model_id,'synthetic');
+});
+
+test('TX sine hints follow the mean, slots and poles without replacing actual half turns',async t=>{
+  const {doc:d,w,calls,p}=await txApp(t);
+  const edit=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event('input',{bubbles:true}));};
+  const hints=()=>Array.from({length:6},(_,i)=>d.querySelector('#tx-turn-hint-'+(i+1)).textContent);
+  const guide=d.querySelector('#tx-turn-guide'),mean=d.querySelector('#tx-mean-turns');
+  const search=d.querySelector('#parameter-search'),field=k=>d.querySelector('#parameters').elements.namedItem(k);
+  assert.ok(guide.hidden);
+  d.querySelector('#tx-tab-1').click();
+  assert.ok(!guide.hidden);
+  assert.deepEqual(hints(),Array(6).fill('—'));
+  edit(mean,'11.1');
+  assert.deepEqual(hints(),['10.2','15.1','8.0','—','—','—']);
+  assert.equal(field('NDXP(1)').previousElementSibling.id,'tx-turn-hint-1');
+  assert.equal(field('NDXP(1)').value,'8');
+  assert.ok(w.dispatchEvent(new w.Event('beforeunload',{cancelable:true})),'Reference does not mark design dirty');
+  edit(field('NDXP(2)'),'8.5');
+  edit(search,'平均匝数');
+  assert.ok(!guide.hidden);
+  assert.equal(d.querySelectorAll('#parameter-search-results .turn-hint').length,6);
+  assert.equal(field('NDXP(2)').previousElementSibling.textContent,'15.1');
+  edit(search,'Q1');assert.ok(guide.hidden);edit(field('Q1'),'48');
+  d.querySelector('#tx-tab-1').click();
+  assert.equal(mean.value,'11.1');
+  assert.deepEqual(hints(),['10.1','16.5','11.7','6.1','—','—']);
+  assert.match(d.querySelector('#tx-turn-note').textContent,/12\/10\/8\/6/);
+  for(const [i,y] of [12,10,8,6].entries())edit(field(`YDXP(${i+1})`),y);
+  assert.doesNotMatch(d.querySelector('#tx-turn-note').textContent,/标准节距/);
+  edit(mean,'12.5');
+  assert.deepEqual(hints(),['11.4','18.6','13.2','6.8','—','—']);
+  edit(field('P'),8);edit(mean,'21.5');
+  assert.deepEqual(hints(),['20.0','23.0','—','—','—','—']);
+  edit(field('P'),4);edit(field('Q1'),60);edit(mean,'6.6');
+  assert.deepEqual(hints(),['6.0','10.3','8.2','5.6','2.9','—']);
+  edit(field('Q1'),72);edit(mean,8);
+  assert.deepEqual(hints(),['7.3','12.9','10.8','8.4','5.7','2.9']);
+  assert.equal(field('NDXP(2)').value,'8.5');
+  assert.equal(field('NDXP(6)').value,'0');
+  d.querySelector('#calculate').click();
+  await until(()=>!d.querySelector('#results').hidden,'TX calculated using actual turns');
+  const sent=calls.find(r=>r.path==='/calculate').body.parameters;
+  assert.deepEqual(Object.keys(sent).sort(),Object.keys(p).sort());
+  assert.equal(sent['NDXP(2)'],8.5);assert.equal(sent['NDXP(6)'],0);
+  const status=d.querySelector('#result-status').textContent;
+  edit(mean,10);assert.equal(d.querySelector('#result-status').textContent,status);
+});
+
+test('TX clears stale turn references on invalid input and when loading another design',async t=>{
+  const {doc:d,w}=await txApp(t);
+  const edit=(el,v)=>{el.value=v;el.dispatchEvent(new w.Event('input',{bubbles:true}));};
+  const mean=d.querySelector('#tx-mean-turns'),slots=d.querySelector('[name=Q1]');
+  const hints=()=>[...d.querySelectorAll('.turn-hint')].map(e=>e.textContent);
+  d.querySelector('#tx-tab-1').click();
+  for(const value of ['','0','-2','10000','10001']){
+    edit(mean,10);assert.notEqual(hints()[0],'—');
+    edit(mean,value);assert.deepEqual(hints(),Array(6).fill('—'));
+  }
+  edit(mean,10);
+  for(const value of ['','0','37','84']){
+    edit(slots,value);assert.deepEqual(hints(),Array(6).fill('—'));
+  }
+  edit(slots,12);edit(mean,12.35);
+  assert.deepEqual(hints(),['12.4','—','—','—','—','—']);
+  edit(slots,36);assert.notEqual(hints()[0],'—');
+  d.querySelector('#load-example').click();
+  await until(()=>!d.querySelector('#load-example').disabled,'TX reloaded');
+  assert.equal(mean.value,'');assert.deepEqual(hints(),Array(6).fill('—'));
 });
 
 test('TX tabs and global parameter search preserve every edited value and calculation input',async t=>{

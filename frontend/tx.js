@@ -11,6 +11,7 @@
     for(const id of ['calculate','save-design','save-copy','export-input'])$(id).disabled=value||!state.parameters;
     for(const id of ['import-input','empty-import'])$(id).disabled=value||!state.schema;
     $('load-example').disabled=value||!state.resource?.available;
+    $('tx-mean-turns').disabled=value;
     $('history-open').disabled=value;
     $('save-design').disabled=value||!state.parameters||(!!state.design&&!DesignVersions.editable(state.saved));
     for(const el of $('parameters').querySelectorAll('input'))el.disabled=value;
@@ -39,6 +40,49 @@
     const coil=/^(NDXP|YDXP)\((\d+)\)$/.exec(field.key);
     return coil?`第 ${coil[2]} 组${coil[1]==='NDXP'?'匝数':'节距'}`:field.label||field.key;
   }
+  // TX 低谐波绕组匝数选择表中的理论比，按外圈到内圈排列。
+  // 两组时外圈为半权重的整距线圈，比例为 (sin 60° / 2) : sin 30°。
+  const sineRatios={
+    1:[1],
+    2:[Math.sqrt(3)/2,1],
+    3:[1.27,1.88,1],
+    4:[1.67,2.73,1.93,1],
+    5:[2.08,3.57,2.83,1.95,1],
+    6:[2.49,4.41,3.70,2.88,1.97,1],
+  };
+  function updateTurnGuide(){
+    const mean=$('tx-mean-turns'),note=$('tx-turn-note');
+    const value=key=>$('parameters').elements.namedItem(key)?.valueAsNumber;
+    const slots=value('Q1'),poles=value('P'),q=slots/(3*poles);
+    const ratios=sineRatios[q];
+    const validMean=mean.valueAsNumber>0&&mean.valueAsNumber<=10000;
+    const invalid=mean.validity.badInput||(mean.value!==''&&!validMean);
+    mean.setAttribute('aria-invalid',String(invalid));
+    let suggestions=[];
+    if(invalid)note.textContent='平均匝数须大于 0 且不超过 10000';
+    else if(!Number.isInteger(slots)||slots<1||slots>360||!Number.isInteger(poles)||poles<2||poles>20||poles%2)
+      note.textContent='请核对定子槽数 Q1 和极数 P';
+    else if(!ratios)note.textContent='正弦建议仅适用于 Q1 ÷ (3P) 为 1–6 的整数';
+    else {
+      const pitches=ratios.map((_,i)=>3*q-2*i);
+      const standard=Array.from({length:6},(_,i)=>value(`YDXP(${i+1})`)).every((pitch,i)=>pitch===(pitches[i]??0));
+      note.textContent=standard?`${q} 组 · 实际匝数手填`:`${q} 组 · 按标准节距 ${pitches.join('/')} 参考`;
+      if(validMean){
+        const sum=ratios.reduce((a,b)=>a+b,0);
+        suggestions=ratios.map(r=>mean.valueAsNumber*q*r/sum);
+        if(suggestions.some(n=>n>10000)){
+          suggestions=[];note.textContent='建议匝数超过 10000，请调低平均匝数';
+        }
+      }
+    }
+    for(let i=0;i<6;i++){
+      const hint=$('tx-turn-hint-'+(i+1));
+      const turns=suggestions[i];
+      // Round once, compensating for floating-point error at half-tenths.
+      if(hint)hint.textContent=turns===undefined?'—':(Math.round(turns*10*(1+2*Number.EPSILON))/10).toFixed(1);
+    }
+  }
+  $('tx-mean-turns').addEventListener('input',updateTurnGuide);
   function input(field,index){
     const label=document.createElement('label');label.className='parameter-field';label.dataset.key=field.key;
     if(field.type==='text')label.classList.add('wide');
@@ -53,7 +97,10 @@
     if(el.type==='number')el.step=field.key.startsWith('NDXP')?'0.5':field.key.startsWith('YDXP')?'1':'any';
     else el.maxLength=field.key==='TYP'?120:2000;
     if(field.group==='线圈组')el.min='0';
-    el.addEventListener('input',()=>{el.removeAttribute('aria-invalid');changed();});
+    el.addEventListener('input',()=>{
+      el.removeAttribute('aria-invalid');changed();
+      if(field.key==='Q1'||field.key==='P'||field.key.startsWith('YDXP'))updateTurnGuide();
+    });
     label.append(title,el);return {field,label,input:el,home:null};
   }
   function selectGroup(name,focus=false){
@@ -77,8 +124,26 @@
       if(name==='线圈组'){
         grid.title='从第 1 组连续填写，不用的组填 0。匝数支持半匝，节距单位为槽。';
         const headings=[['线圈组',1,1],...Array.from({length:6},(_,i)=>[String(i+1),1,i+2]),['匝数',2,1],['节距 / 槽',3,1]];
-        for(const [text,row,column] of headings){const node=document.createElement('strong');node.textContent=text;node.style.gridRow=row;node.style.gridColumn=column;grid.append(node);}
-        for(const view of views){const match=/^(NDXP|YDXP)\((\d+)\)$/.exec(view.field.key);if(match){view.label.classList.add(match[1]==='NDXP'?'coil-turns':'coil-pitch');view.label.style.setProperty('--coil-column',Number(match[2])+1);}}
+        for(const [text,row,column] of headings){
+          const node=document.createElement('strong');node.textContent=text;node.style.gridRow=row;node.style.gridColumn=column;
+          if(row===2){
+            node.className='turns-heading';
+            const caption=document.createElement('span');caption.id='tx-turn-caption';caption.textContent='正弦建议';node.prepend(caption);
+          }
+          grid.append(node);
+        }
+        for(const view of views){
+          const match=/^(NDXP|YDXP)\((\d+)\)$/.exec(view.field.key);if(!match)continue;
+          const turns=match[1]==='NDXP';
+          view.label.classList.add(turns?'coil-turns':'coil-pitch');
+          view.label.style.setProperty('--coil-column',Number(match[2])+1);
+          if(turns){
+            const hint=document.createElement('span');
+            hint.className='turn-hint';hint.id='tx-turn-hint-'+match[2];
+            view.input.setAttribute('aria-describedby','tx-turn-caption '+hint.id);
+            view.input.before(hint);
+          }
+        }
       }
       for(const view of views){view.home=grid;grid.append(view.label);}
       panel.append(grid);
@@ -106,9 +171,11 @@
     for(const view of state.fieldViews)view.home.append(view.label);
     results.replaceChildren();
     const matches=state.fieldViews.filter(({field})=>{
-      const text=[fieldLabel(field),field.key,field.unit,field.group].join(' ').normalize('NFKC').toLocaleLowerCase();
+      const guide=field.key.startsWith('NDXP')?'平均匝数 正弦建议匝数 参考匝数':'';
+      const text=[fieldLabel(field),field.key,field.unit,field.group,guide].join(' ').normalize('NFKC').toLocaleLowerCase();
       return tokens.every(token=>text.includes(token));
     });
+    $('tx-turn-guide').hidden=query?!matches.some(v=>v.field.key.startsWith('NDXP')):state.group!=='线圈组';
     for(const group of state.groups){
       const active=!query&&group.name===state.group;
       group.tab.setAttribute('aria-selected',String(active));group.tab.tabIndex=active?0:-1;group.panel.hidden=!active;
@@ -134,7 +201,9 @@
     throw new Error(message);
   }
   function read(){const p={};for(const f of state.schema.fields){const el=$('parameters').elements.namedItem(f.key);if(f.type==='text')p[f.key]=el.value.trim();else{if(el.value.trim()==='')invalidParameter(f,'请填写 '+fieldLabel(f)+'（'+f.key+'）');p[f.key]=Number(el.value);if(!Number.isFinite(p[f.key]))invalidParameter(f,f.key+' 数值无效');}}return p;}
-  function fill(p,{base=null,design=null,revision=null,author='',series='',source='手工输入',changed:edited=false}={}){series=window.SeriesPicker.validate(series);for(const f of state.schema.fields)$('parameters').elements.namedItem(f.key).value=p[f.key]??'';$('design-author').value=window.DCSJAuth.username();seriesPicker.set(series);state.parameters=p;slotPicker?.update();state.base=base;state.saved=null;$('version-details').replaceChildren();$('save-design').textContent='保存设计';state.design=design;state.revision=revision;state.changed=edited;$('workbench-empty').hidden=true;$('parameter-workspace').hidden=false;$('design-title').textContent=p.TYP||'设计参数';$('source').textContent=source;$('revision').textContent=revision?'用户设计 · v'+revision:'独立方案';state.result=null;$('results').hidden=true;for(const view of state.fieldViews)view.input.removeAttribute('aria-invalid');selectGroup('额定参数');for(const el of $('models').querySelectorAll('button'))el.classList.toggle('active',el.dataset.id===base);}
+  function fill(p,{base=null,design=null,revision=null,author='',series='',source='手工输入',changed:edited=false}={}){series=window.SeriesPicker.validate(series);for(const f of state.schema.fields)$('parameters').elements.namedItem(f.key).value=p[f.key]??'';
+    $('tx-mean-turns').value='';updateTurnGuide();
+    $('design-author').value=window.DCSJAuth.username();seriesPicker.set(series);state.parameters=p;slotPicker?.update();state.base=base;state.saved=null;$('version-details').replaceChildren();$('save-design').textContent='保存设计';state.design=design;state.revision=revision;state.changed=edited;$('workbench-empty').hidden=true;$('parameter-workspace').hidden=false;$('design-title').textContent=p.TYP||'设计参数';$('source').textContent=source;$('revision').textContent=revision?'用户设计 · v'+revision:'独立方案';state.result=null;$('results').hidden=true;for(const view of state.fieldViews)view.input.removeAttribute('aria-invalid');selectGroup('额定参数');for(const el of $('models').querySelectorAll('button'))el.classList.toggle('active',el.dataset.id===base);}
   async function loadModel(id,ask=true){if(ask&&!discard())return;const m=await api('/models/'+encodeURIComponent(id));if(m.kind==='saved_design'){applyDesign(m.design);await navigate('workbench');notice('');return;}fill(m.parameters,{base:m.id,series:m.series,source:`基础库 · ${m.source.sheet} / 第 ${m.source.row} 行 · 资源 ${m.resource_version}`});await navigate('workbench');notice(m.verified_execution?'':'这条原始记录在批量试算中未完成计算，修改参数后再试算。',!m.verified_execution);}
   async function loadSeries(){
     try{

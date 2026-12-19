@@ -25,6 +25,11 @@
   <div id="slot-workbench" title="计算后识别槽型名称与图号；当前槽型可另存到库中。"></div>
   <div class="parameter-tools"><div class="parameter-search-box"><span aria-hidden="true">⌕</span><input id="parameter-search" type="search" aria-label="查找 TX 参数" placeholder="搜索名称、符号或单位" autocomplete="off"><button id="clear-parameter-search" type="button" aria-label="清除参数搜索" hidden>清除</button></div><span id="parameter-count" role="status" aria-live="polite"></span></div>
   <div id="parameter-tabs" class="parameter-tabs" role="tablist" aria-label="TX 参数分组"></div>
+  <div id="tx-turn-guide" hidden>
+    <label for="tx-mean-turns">平均匝数</label>
+    <input id="tx-mean-turns" type="number" inputmode="decimal" step="any" min="0" max="10000" placeholder="匝 / 线圈" autocomplete="off" aria-describedby="tx-turn-note">
+    <span id="tx-turn-note" role="status"></span>
+  </div>
   <form id="parameters" autocomplete="off"></form>
   <div id="version-details"></div><div class="input-actions"><div class="file-actions"><button id="import-input">导入 JSON</button><input id="import-file" type="file" accept=".json,application/json" hidden><button id="export-input">导出参数</button></div><div class="save-actions"><button id="save-design">保存设计</button><button id="save-copy">另存副本</button><button id="calculate" class="primary">计算方案 →</button></div></div>
 </section>
